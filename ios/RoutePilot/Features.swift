@@ -208,6 +208,13 @@ struct ContentView: View {
         try? await Task.sleep(nanoseconds: UInt64((0.8 - elapsed) * 1_000_000_000))
       }
       ready = true
+#if DEBUG
+      // Test seam: XCUITest cannot reliably open a custom URL from the runner app.
+      if let raw = ProcessInfo.processInfo.environment["RP_TEST_DRAFT_URL"],
+         let url = URL(string: raw) {
+        handleIncomingURL(url)
+      }
+#endif
       Task { _ = await LocalAddressIndex.shared.refreshIfNeeded(force: false) }
       if !notificationsAllowed {
         message = "Notifications are off. Delivery-window alerts won't appear until you allow them in Settings."
