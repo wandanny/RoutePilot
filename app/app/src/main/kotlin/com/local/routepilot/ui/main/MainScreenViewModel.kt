@@ -273,12 +273,16 @@ class MainScreenViewModel(
       var note = ""
       val latitude = working.latitude
       val longitude = working.longitude
-      if (latitude != null && longitude != null && (working.label.isBlank() || working.address.isBlank())) {
+      val coordinateLike = Regex("^\\s*-?\\d+(?:\\.\\d+)?\\s*,\\s*-?\\d+(?:\\.\\d+)?\\s*$")
+        .matches(working.label)
+      if (latitude != null && longitude != null &&
+        (working.label.isBlank() || working.address.isBlank() || coordinateLike)
+      ) {
         val label = runCatching { reverseGeocoder.label(latitude, longitude) }.getOrDefault("")
         if (label.isNotBlank()) {
           working = working.copy(
-            label = working.label.ifBlank { label },
-            address = working.address.ifBlank { label },
+            label = if (working.label.isBlank() || coordinateLike) label else working.label,
+            address = if (working.address.isBlank() || coordinateLike) label else working.address,
           )
         }
       }

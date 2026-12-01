@@ -1052,7 +1052,7 @@ private fun AddStopDialog(onDismiss: () -> Unit, onAdd: (Array<String>) -> Unit)
     onDismissRequest = onDismiss,
     title = { Text("Add stop") },
     text = {
-      Column {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
         OutlinedTextField(address, { address = it }, label = { Text("Address *") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(label, { label = it }, label = { Text("Label") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(recipient, { recipient = it }, label = { Text("Recipient") }, modifier = Modifier.fillMaxWidth())
