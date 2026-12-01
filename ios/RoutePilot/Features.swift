@@ -162,6 +162,28 @@ struct ContentView: View {
   @State private var duplicateExisting: StopRecord?
   @State private var duplicateValues: StopFormValues?
 
+#if DEBUG
+  init() {
+    if let raw = ProcessInfo.processInfo.environment["RP_TEST_DRAFT_URL"],
+       let url = URL(string: raw),
+       let draft = DraftHandoff.draft(from: url) {
+      let values = StopFormValues(
+        address: draft.address,
+        label: draft.label,
+        trackingId: draft.trackingId,
+        source: draft.source.isEmpty ? StopSource.share : draft.source,
+        rawText: draft.rawText
+      )
+      _incomingDraft = State(initialValue: IncomingDraft(
+        values: values,
+        failureReason: draft.failureReason.isEmpty ? "" : "This link could not be read: \(draft.failureReason)",
+        sourceBadge: values.source
+      ))
+      _showShareAdd = State(initialValue: true)
+    }
+  }
+#endif
+
   private var activeRoute: RouteRecord? { allRoutes.first { $0.active } }
   private var isLocked: Bool { activeRoute?.locked ?? false }
   private var routeStops: [StopRecord] {
@@ -195,10 +217,18 @@ struct ContentView: View {
     }
     .task {
       let start = Date()
-      await withCheckedContinuation { continuation in
-        LocationProvider.shared.requestAuthorization { continuation.resume() }
+#if DEBUG
+      let testMode = ProcessInfo.processInfo.environment["RP_TEST_MODE"] == "1"
+#else
+      let testMode = false
+#endif
+      var notificationsAllowed = true
+      if !testMode {
+        await withCheckedContinuation { continuation in
+          LocationProvider.shared.requestAuthorization { continuation.resume() }
+        }
+        notificationsAllowed = await NotificationScheduler.requestPermission()
       }
-      let notificationsAllowed = await NotificationScheduler.requestPermission()
       migrateEstimatedCoordinates()
       purgeExpiredPII()
       ensureRoute()
@@ -209,28 +239,10 @@ struct ContentView: View {
       }
       ready = true
 #if DEBUG
-      // Test seam: XCUITest cannot reliably open a custom URL from the runner app.
-      // Set the confirm state synchronously; URL parsing is covered by unit tests.
-      if let raw = ProcessInfo.processInfo.environment["RP_TEST_DRAFT_URL"],
-         let url = URL(string: raw),
-         let draft = DraftHandoff.draft(from: url) {
-        let values = StopFormValues(
-          address: draft.address,
-          label: draft.label,
-          trackingId: draft.trackingId,
-          source: draft.source.isEmpty ? StopSource.share : draft.source,
-          rawText: draft.rawText
-        )
-        incomingDraft = IncomingDraft(
-          values: values,
-          failureReason: draft.failureReason.isEmpty ? "" : "This link could not be read: \(draft.failureReason)",
-          sourceBadge: values.source
-        )
-        if let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
-          duplicateExisting = existing
-          duplicateValues = values
-        }
-        showShareAdd = true
+      if let values = incomingDraft?.values,
+         let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+        duplicateExisting = existing
+        duplicateValues = values
       }
 #endif
       Task { _ = await LocalAddressIndex.shared.refreshIfNeeded(force: false) }

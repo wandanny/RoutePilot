@@ -30,6 +30,7 @@ final class ShareDraftUITests: XCTestCase {
   }
 
   private func launch(_ app: XCUIApplication, with url: String) {
+    app.launchEnvironment["RP_TEST_MODE"] = "1"
     app.launchEnvironment["RP_TEST_DRAFT_URL"] = url
     app.launch()
   }
