@@ -643,10 +643,13 @@ struct ContentView: View {
           if failureReason.isEmpty { draft.shortURL = "" }
         }
       }
-      if draft.address.isEmpty, let latitude = draft.latitude, let longitude = draft.longitude {
+      let coordinateLike = MapsLinkParser.isCoordinateLike(draft.address) ||
+        MapsLinkParser.isCoordinateLike(draft.label)
+      if (draft.address.isEmpty || coordinateLike),
+         let latitude = draft.latitude, let longitude = draft.longitude {
         if let label = await AppleGeocoder.reverse(latitude: latitude, longitude: longitude) {
           draft.address = label
-          if draft.label.isEmpty { draft.label = label }
+          if draft.label.isEmpty || MapsLinkParser.isCoordinateLike(draft.label) { draft.label = label }
         }
       }
       if draft.failureReason.isEmpty,

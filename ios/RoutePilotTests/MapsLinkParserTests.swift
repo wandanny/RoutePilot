@@ -11,6 +11,11 @@ final class MapsLinkParserTests: XCTestCase {
     XCTAssertEqual(draft?.source, "geo")
   }
 
+  func testCoordinateLikeDetection() {
+    XCTAssertTrue(MapsLinkParser.isCoordinateLike("3.51,101.77"))
+    XCTAssertFalse(MapsLinkParser.isCoordinateLike("No 12 Jalan Kota"))
+  }
+
   func testGeoLinkWithAddressOnly() {
     let draft = readyDraft("geo:0,0?q=No%204%20Jalan%20Taman")
     XCTAssertNil(draft?.latitude)

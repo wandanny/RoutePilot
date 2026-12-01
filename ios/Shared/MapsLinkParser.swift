@@ -28,6 +28,10 @@ enum MapsLinkParser {
   private static let dataCoordinates = #"!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)"#
   private static let trackingNumberOnly = #"^[A-Z]{2,}[A-Z0-9]{8,}$"#
 
+  static func isCoordinateLike(_ text: String) -> Bool {
+    return captures(coordinatePair, in: text) != nil
+  }
+
   static func parse(_ text: String) -> ShareParseResult {
     let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else {
