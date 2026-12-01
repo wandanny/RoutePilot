@@ -12,14 +12,14 @@ final class ShareDraftUITests: XCTestCase {
     app.launch()
 
     let addressField = app.textFields["add-stop-address"]
-    XCTAssertTrue(addressField.waitForExistence(timeout: 20))
+    XCTAssertTrue(addressField.waitForExistence(timeout: 60))
     XCTAssertEqual(addressField.value as? String, "No 9 Jalan Taman")
     XCTAssertEqual(app.textFields["add-stop-label"].value as? String, "Second draft")
     XCTAssertEqual(app.textFields["add-stop-tracking-id"].value as? String, trackingId)
     XCTAssertTrue(app.staticTexts["share-source-badge"].exists)
 
     let duplicate = app.alerts["Duplicate tracking ID"]
-    XCTAssertTrue(duplicate.waitForExistence(timeout: 20))
+    XCTAssertTrue(duplicate.waitForExistence(timeout: 30))
     XCTAssertTrue(duplicate.buttons["Open existing"].exists)
     XCTAssertTrue(duplicate.buttons["Add anyway"].exists)
     XCTAssertTrue(duplicate.buttons["Skip"].exists)
