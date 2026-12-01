@@ -239,10 +239,28 @@ struct ContentView: View {
       }
       ready = true
 #if DEBUG
-      if let values = incomingDraft?.values,
-         let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
-        duplicateExisting = existing
-        duplicateValues = values
+      if let values = incomingDraft?.values {
+        var existing: StopRecord?
+        if testMode,
+           let seedId = ProcessInfo.processInfo.environment["RP_TEST_SEED_TRACKING_ID"],
+           DuplicateDetection.isDuplicate(values.trackingId, matching: seedId) {
+          let seed = StopRecord(
+            route: activeRoute,
+            address: "Existing stop",
+            trackingId: seedId,
+            source: StopSource.manual
+          )
+          context.insert(seed)
+          try? context.save()
+          existing = seed
+        }
+        if existing == nil {
+          existing = DuplicateDetection.existing(for: values.trackingId, in: allStops)
+        }
+        if let existing {
+          duplicateExisting = existing
+          duplicateValues = values
+        }
       }
 #endif
       Task { _ = await LocalAddressIndex.shared.refreshIfNeeded(force: false) }
