@@ -156,6 +156,11 @@ struct ContentView: View {
   @State private var showExportBackup = false
   @State private var showImportBackup = false
   @State private var busy = false
+  @State private var incomingURL: URL?
+  @State private var incomingDraft: IncomingDraft?
+  @State private var showShareAdd = false
+  @State private var duplicateExisting: StopRecord?
+  @State private var duplicateValues: StopFormValues?
 
   private var activeRoute: RouteRecord? { allRoutes.first { $0.active } }
   private var isLocked: Bool { activeRoute?.locked ?? false }
@@ -224,6 +229,18 @@ struct ContentView: View {
         showAdd = false
       }
     }
+    .sheet(isPresented: $showShareAdd) {
+      if let incomingDraft {
+        AddStopView(
+          initial: incomingDraft.values,
+          failureReason: incomingDraft.failureReason,
+          sourceBadge: incomingDraft.sourceBadge
+        ) { values in
+          addStop(values)
+          showShareAdd = false
+        }
+      }
+    }
     .sheet(isPresented: $showOptions) {
       OptionsSheet(
         onSummary: { showSummary = true },
@@ -257,7 +274,11 @@ struct ContentView: View {
       }
     }
     .sheet(isPresented: $showConsent) {
-      ConsentSheet(onAccept: { showConsent = false; showScan = true }, onCancel: { showConsent = false })
+      ConsentSheet(onAccept: {
+        CloudConsent.grant()
+        showConsent = false
+        showScan = true
+      }, onCancel: { showConsent = false })
     }
     .fileImporter(isPresented: $importCSV, allowedContentTypes: [.plainText, .commaSeparatedText]) { result in
       if let url = try? result.get(), let text = try? String(contentsOf: url) { importStops(text) }
@@ -274,6 +295,27 @@ struct ContentView: View {
     .alert("RoutePilot", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
       Button("OK", role: .cancel) { message = nil }
     } message: { Text(message ?? "") }
+    .alert("Duplicate tracking ID", isPresented: Binding(
+      get: { duplicateExisting != nil },
+      set: { if !$0 { clearDuplicate() } }
+    )) {
+      Button("Open existing") {
+        let existing = duplicateExisting
+        clearDuplicate()
+        showAdd = false
+        showScan = false
+        showShareAdd = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { detailStop = existing }
+      }
+      Button("Add anyway") {
+        let values = duplicateValues
+        clearDuplicate()
+        if let values { addStop(values, force: true) }
+      }
+      Button("Skip", role: .cancel) { clearDuplicate() }
+    } message: {
+      Text("A stop with tracking ID \(duplicateExisting?.trackingId ?? "") already exists.")
+    }
     .sheet(isPresented: $showMapsBatch) {
       MapsBatchSheet(
         batches: mapBatches,
@@ -285,6 +327,18 @@ struct ContentView: View {
     }
     .overlay {
       if scenePhase == .background { AppCoverView() }
+    }
+    .onOpenURL { url in
+      if ready {
+        handleIncomingURL(url)
+      } else {
+        incomingURL = url
+      }
+    }
+    .onChange(of: ready) { _, isReady in
+      guard isReady, let url = incomingURL else { return }
+      incomingURL = nil
+      handleIncomingURL(url)
     }
   }
 
@@ -529,11 +583,20 @@ struct ContentView: View {
     context.insert(RouteRecord(name: "route-\(formatter.string(from: Date()))", date: formatter.string(from: Date()), active: true))
   }
 
-  private func addStop(_ values: StopFormValues) {
+  private func addStop(_ values: StopFormValues, force: Bool = false) {
     guard !values.address.trimmingCharacters(in: .whitespaces).isEmpty else {
       message = "Address is required"
       return
     }
+    if !force, let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+      duplicateExisting = existing
+      duplicateValues = values
+      return
+    }
+    insertStop(values)
+  }
+
+  private func insertStop(_ values: StopFormValues) {
     let fullAddress = values.postcode.isEmpty ? values.address : "\(values.address), \(values.postcode)"
     let stop = StopRecord(
       route: activeRoute,
@@ -558,11 +621,88 @@ struct ContentView: View {
     Task { await optimize(silent: true) }
   }
 
+  private func clearDuplicate() {
+    duplicateExisting = nil
+    duplicateValues = nil
+  }
+
+  private func handleIncomingURL(_ url: URL) {
+    guard var draft = DraftHandoff.draft(from: url) else {
+      message = "Could not read the shared stop"
+      return
+    }
+    Task {
+      if !draft.shortURL.isEmpty {
+        if let resolved = await ShortLinkResolver.resolve(draft.shortURL),
+           case .ready(let parsed) = MapsLinkParser.parse(resolved) {
+          let rawText = draft.rawText
+          let failureReason = draft.failureReason
+          draft = parsed
+          draft.rawText = rawText
+          draft.failureReason = ""
+          if failureReason.isEmpty { draft.shortURL = "" }
+        }
+      }
+      if draft.address.isEmpty, let latitude = draft.latitude, let longitude = draft.longitude {
+        if let label = await AppleGeocoder.reverse(latitude: latitude, longitude: longitude) {
+          draft.address = label
+          if draft.label.isEmpty { draft.label = label }
+        }
+      }
+      if draft.failureReason.isEmpty,
+         CloudConsent.granted,
+         !KeychainStore.read(key: "lucif_api_key").isEmpty,
+         let fields = try? await LucifClient.fields(fromShareText: draft.rawText) {
+        let address = [fields.address, fields.postcode].filter { !$0.isEmpty }.joined(separator: ", ")
+        if !fields.name.isEmpty || !address.isEmpty {
+          if !fields.name.isEmpty { draft.label = fields.name }
+          if !address.isEmpty { draft.address = address }
+          draft.source = StopSource.lucif
+        }
+      }
+      let values = StopFormValues(
+        address: draft.address,
+        label: draft.label,
+        trackingId: draft.trackingId,
+        source: draft.source.isEmpty ? StopSource.share : draft.source,
+        rawText: draft.rawText
+      )
+      let reason = draft.failureReason.isEmpty
+        ? ""
+        : "This link could not be read: \(draft.failureReason)"
+      let incoming = IncomingDraft(
+        values: values,
+        failureReason: reason,
+        sourceBadge: draft.source.isEmpty ? StopSource.share : draft.source
+      )
+      await MainActor.run {
+        incomingDraft = incoming
+        showShareAdd = true
+        if let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+          duplicateExisting = existing
+          duplicateValues = values
+        }
+      }
+    }
+  }
+
   private func importStops(_ text: String) {
     let rows = CsvParser.parse(text)
     var count = 0
+    var skipped = 0
+    var seenTracking: Set<String> = []
     for row in rows {
       guard let address = row["address"], !address.isEmpty else { continue }
+      let trackingId = (row["trackingid"] ?? row["tracking_id"] ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trackingId.isEmpty {
+        let repeatedInFile = seenTracking.contains { DuplicateDetection.isDuplicate(trackingId, matching: $0) }
+        if repeatedInFile || DuplicateDetection.existing(for: trackingId, in: allStops) != nil {
+          skipped += 1
+          continue
+        }
+        seenTracking.insert(trackingId)
+      }
       let windowStart = row["window_start"] ?? row["windowstart"] ?? ""
       let windowEnd = row["window_end"] ?? row["windowend"] ?? ""
       let stop = StopRecord(
@@ -577,6 +717,7 @@ struct ContentView: View {
         latitude: Double(row["latitude"] ?? ""),
         longitude: Double(row["longitude"] ?? ""),
         orderIndex: stops.count + count,
+        trackingId: trackingId,
         source: StopSource.csv
       )
       context.insert(stop)
@@ -585,7 +726,9 @@ struct ContentView: View {
       }
       count += 1
     }
-    message = "Imported \(count) stops"
+    message = skipped > 0
+      ? "Imported \(count) stops, skipped \(skipped) duplicate(s)"
+      : "Imported \(count) stops"
     Task { await optimize(silent: true) }
   }
 
@@ -796,7 +939,7 @@ struct ContentView: View {
 
 enum StopFilter { case all, pending, done, failed }
 
-struct StopFormValues {
+struct StopFormValues: Sendable {
   var address: String = ""
   var label: String = ""
   var recipient: String = ""
@@ -807,6 +950,12 @@ struct StopFormValues {
   var trackingId: String = ""
   var source: String = StopSource.manual
   var rawText: String = ""
+}
+
+struct IncomingDraft: Sendable {
+  var values: StopFormValues
+  var failureReason: String = ""
+  var sourceBadge: String = ""
 }
 
 struct SourcePicker: View {
@@ -1264,7 +1413,11 @@ struct AiSettingsView: View {
         Text("Stored in the iOS Keychain. Sending a label uses lucif.ai; addresses may use Nominatim and OSRM.")
           .font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
         PrivacyNotice()
-        Button("Save") { KeychainStore.save(key, key: "lucif_api_key"); dismiss() }
+        Button("Save") {
+          KeychainStore.save(key, key: "lucif_api_key")
+          CloudConsent.grant()
+          dismiss()
+        }
       }
       .scrollContentBackground(.hidden)
       .background(RP.canvas(scheme))
@@ -1365,30 +1518,72 @@ struct ImagePicker: UIViewControllerRepresentable {
 struct AddStopView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
-  @State private var address = ""
-  @State private var label = ""
-  @State private var recipient = ""
-  @State private var phone = ""
-  @State private var windowStart = ""
-  @State private var windowEnd = ""
-  @State private var trackingId = ""
-  @State private var source: String = StopSource.manual
-  @State private var rawText = ""
+  @State private var address: String
+  @State private var label: String
+  @State private var recipient: String
+  @State private var phone: String
+  @State private var windowStart: String
+  @State private var windowEnd: String
+  @State private var trackingId: String
+  @State private var source: String
+  @State private var rawText: String
+  let failureReason: String
+  let sourceBadge: String
   let save: (StopFormValues) -> Void
+
+  init(
+    initial: StopFormValues? = nil,
+    failureReason: String = "",
+    sourceBadge: String = "",
+    save: @escaping (StopFormValues) -> Void
+  ) {
+    self.failureReason = failureReason
+    self.sourceBadge = sourceBadge
+    self.save = save
+    _address = State(initialValue: initial?.address ?? "")
+    _label = State(initialValue: initial?.label ?? "")
+    _recipient = State(initialValue: initial?.recipient ?? "")
+    _phone = State(initialValue: initial?.phone ?? "")
+    _windowStart = State(initialValue: initial?.windowStart ?? "")
+    _windowEnd = State(initialValue: initial?.windowEnd ?? "")
+    _trackingId = State(initialValue: initial?.trackingId ?? "")
+    _source = State(initialValue: initial?.source ?? StopSource.manual)
+    _rawText = State(initialValue: initial?.rawText ?? "")
+  }
 
   var body: some View {
     NavigationStack {
       Form {
+        if !sourceBadge.isEmpty {
+          Text("Source: \(sourceBadge)")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(RP.accentText(scheme))
+            .accessibilityIdentifier("share-source-badge")
+        }
+        if !failureReason.isEmpty {
+          Text("This link could not be read: \(failureReason)")
+            .font(.system(size: 14))
+            .foregroundStyle(RP.error(scheme))
+            .accessibilityIdentifier("share-failure-reason")
+        }
         TextField("Address", text: $address)
+          .accessibilityIdentifier("add-stop-address")
         TextField("Label", text: $label)
+          .accessibilityIdentifier("add-stop-label")
         TextField("Recipient", text: $recipient)
+          .accessibilityIdentifier("add-stop-recipient")
         TextField("Phone", text: $phone)
+          .accessibilityIdentifier("add-stop-phone")
         TextField("Window start (HH:mm)", text: $windowStart)
+          .accessibilityIdentifier("add-stop-window-start")
         TextField("Window end (HH:mm)", text: $windowEnd)
+          .accessibilityIdentifier("add-stop-window-end")
         TextField("Tracking ID", text: $trackingId)
+          .accessibilityIdentifier("add-stop-tracking-id")
         SourcePicker(title: "Source", selection: $source)
         TextField("Raw text", text: $rawText, axis: .vertical)
           .lineLimit(2...4)
+          .accessibilityIdentifier("add-stop-raw-text")
         Button("Add stop") {
           save(StopFormValues(
             address: address,
@@ -1402,6 +1597,7 @@ struct AddStopView: View {
             rawText: rawText
           ))
         }
+        .accessibilityIdentifier("add-stop-save")
       }
       .scrollContentBackground(.hidden)
       .background(RP.canvas(scheme))

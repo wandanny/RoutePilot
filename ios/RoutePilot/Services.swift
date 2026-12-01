@@ -7,6 +7,24 @@ import CoreLocation
 
 // MARK: - Secure settings
 
+enum CloudConsent {
+  private static let key = "routepilot.cloud_consent"
+
+  static var granted: Bool {
+    // Versions before 2.1.0 treated a saved lucif key as consent. Preserve that
+    // behaviour for existing installs so share-text rescue keeps working.
+    if UserDefaults.standard.object(forKey: key) == nil,
+       !KeychainStore.read(key: "lucif_api_key").isEmpty {
+      grant()
+    }
+    return UserDefaults.standard.bool(forKey: key)
+  }
+
+  static func grant() {
+    UserDefaults.standard.set(true, forKey: key)
+  }
+}
+
 enum KeychainStore {
   static func save(_ value: String, key: String) {
     guard let data = value.data(using: .utf8) else { return }
@@ -239,6 +257,22 @@ private struct ChatResponse: Decodable {
 enum LucifClient {
   static let endpoint = URL(string: "https://lucif.ai/v1/chat/completions")!
 
+  static func fields(fromShareText text: String) async throws -> LabelParser.Result {
+    let key = KeychainStore.read(key: "lucif_api_key")
+    guard !key.isEmpty else {
+      throw NSError(domain: "RoutePilot", code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "Set an API key in AI settings"])
+    }
+    let prompt = "Read this shared parcel text. Return ONLY compact JSON: {\"name\":...,\"address\":...,\"postcode\":...,\"phone\":...} for the RECIPIENT, not the sender. Use null if unknown.\n\n" + text
+    let body: [String: Any] = [
+      "model": "lucif",
+      "max_tokens": 250,
+      "messages": [["role": "user", "content": prompt]],
+    ]
+    let content = try await chat(body, key: key)
+    return decodeFields(content)
+  }
+
   static func fields(from image: UIImage) async throws -> LabelParser.Result {
     let key = KeychainStore.read(key: "lucif_api_key")
     guard !key.isEmpty else {
@@ -310,6 +344,29 @@ enum AppleGeocoder {
     guard let placemark = try? await geocoder.geocodeAddressString(address),
           let location = placemark.first?.location else { return nil }
     return (location.coordinate.latitude, location.coordinate.longitude)
+  }
+
+  static func reverse(latitude: Double, longitude: Double) async -> String? {
+    let location = CLLocation(latitude: latitude, longitude: longitude)
+    let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
+    guard let placemark = placemarks?.first else { return nil }
+    let parts = [placemark.name, placemark.locality, placemark.administrativeArea, placemark.country]
+    let label = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    return label.isEmpty ? nil : label
+  }
+}
+
+enum ShortLinkResolver {
+  static func resolve(_ urlString: String) async -> String? {
+    guard let url = URL(string: urlString) else { return nil }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+    request.setValue("RoutePilot/2.1 (share handoff)", forHTTPHeaderField: "User-Agent")
+    do {
+      let (_, response) = try await URLSession.shared.data(for: request)
+      return response.url?.absoluteString
+    } catch {
+      return nil
+    }
   }
 }
 

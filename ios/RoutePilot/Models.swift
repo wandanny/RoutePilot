@@ -15,9 +15,29 @@ enum FailureReason: String, Codable, CaseIterable {
 
 enum StopSource {
   static let options: [String] = ["share", "geo", "scan", "csv", "manual", "lucif"]
+  static let share = "share"
+  static let geo = "geo"
   static let manual = "manual"
   static let scan = "scan"
   static let csv = "csv"
+  static let lucif = "lucif"
+}
+
+protocol TrackingIdentifiable {
+  var trackingId: String { get }
+}
+
+enum DuplicateDetection {
+  // Exact match on non-blank tracking IDs; callers pass stored IDs as-is.
+  static func isDuplicate(_ trackingId: String, matching candidate: String) -> Bool {
+    let needle = trackingId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !needle.isEmpty else { return false }
+    return candidate == needle
+  }
+
+  static func existing<T: TrackingIdentifiable>(for trackingId: String, in stops: [T]) -> T? {
+    return stops.first { isDuplicate(trackingId, matching: $0.trackingId) }
+  }
 }
 
 enum RetentionPolicy {
@@ -129,6 +149,7 @@ final class StopRecord {
 
 extension RouteRecord: Identifiable {}
 extension StopRecord: Identifiable {}
+extension StopRecord: TrackingIdentifiable {}
 
 @Model
 final class GeocodeCacheEntry {

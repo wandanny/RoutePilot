@@ -65,6 +65,14 @@ jobs:
           cp -R build/RoutePilot.xcarchive/Products/Applications/RoutePilot.app build/Payload/
           cd build && zip -qr RoutePilot.ipa Payload
 
+      - name: Verify Share Extension in IPA
+        working-directory: ios
+        run: |
+          if ! unzip -l build/RoutePilot.ipa | grep -q 'PlugIns/RoutePilotShareExtension.appex'; then
+            echo "Share extension is missing from the IPA"
+            exit 1
+          fi
+
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:

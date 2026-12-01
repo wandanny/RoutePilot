@@ -92,6 +92,13 @@ A single-player, offline-first Android app that imports a daily stop list from C
 63. As a courier, I want existing archives left untouched until re-archived, so that upgrading does not surprise me by deleting old data.
 64. As a courier, I want the archive list to show a "Cleared" badge and a visible on-device privacy statement, so that the retention rule is understandable.
 
+### v6 — iOS parity and version alignment (approved, iOS 2.1.0 / build 11)
+
+65. As a courier, I want to share a Maps link or `geo:` destination into the iPhone app so that both platforms accept the same input.
+66. As a courier, I want the shared stop confirmed in the same Add sheet with editable source, tracking ID and raw text, so that the two apps behave the same.
+67. As a courier, I want duplicate tracking IDs detected on Add, Scan, CSV import and shared stops, with Open existing / Add anyway / Skip, so that the iPhone app no longer silently adds the same parcel twice.
+68. As a courier, I want both apps to report version 2.1.0 so that the release set is unambiguous.
+
 ## Implementation Decisions
 
 - **Stack**: Kotlin, Jetpack Compose (Material 3), Room, Koin, Navigation-free screen state, kotlinx.serialization, WorkManager. Single `app` module.
@@ -116,11 +123,13 @@ A single-player, offline-first Android app that imports a daily stop list from C
 - **External handoff (v5)**: a dedicated non-launcher exported Activity receives `ACTION_SEND` `text/plain` and `geo:` intents. A pure-Kotlin `domain/MapsLinkParser` accepts `maps.google.com/dir`, `?q=`, `maps.app.goo.gl`, plain `lat,lng` and `geo:`; AWB-only text and arbitrary prose are rejected. Short links are resolved with the existing OkHttp dependency; coordinates-only shares are reverse-geocoded through Nominatim and cached by coordinate. Every input requires a confirm sheet. The lucif fallback is last-resort only, consent-gated, receives raw text plus current GPS, and returns address text only — AI coordinates remain forbidden.
 - **Provenance (v5)**: stops carry `source` (share/geo/scan/csv/manual/lucif) and `rawText`. Both are editable in the Android confirm sheet and the iOS Add/Scan forms. CSV export includes source and tracking ID but not raw text. Backups carry the new fields; old backups restore with defaults.
 - **Retention (v5)**: stop-level `archivedAt` is stamped when its route is archived. A fixed 7-day purge, running on app start and daily via WorkManager (iOS: existing `.task` hook), clears recipient, label, phone, notes, failure note, retry time, window times and raw text from archived stops. Address, coordinates, tracking ID, status, order index and failure reason survive. Stops without a timestamp — all pre-existing archives — are untouched until re-archived. Backups are otherwise unchanged, so restoring an old file can reintroduce expired PII; this is accepted. Android DB moves 4 → 5 with an additive migration.
+- **iOS parity (v6)**: a native Share Extension accepts text and URLs, parses the same Maps shapes in pure Swift shared by both targets, resolves short links with URLSession, and hands a draft to the host app via `routepilot://draft` — no App Group entitlement, so free-certificate AltStore signing stays viable. The host app reverse-geocodes coordinates via CLGeocoder and prefills the existing Add sheet; lucif remains host-side behind the existing consent. Duplicate detection is one exact, non-blank tracking-ID helper used by Add, Scan, CSV and Share; CSV skips duplicate rows and reports the count. The share extension version matches the host at 2.1.0 / build 11.
 
 ## Version History
 
 | Version | Platform | Change |
 |---|---|---|
+| 2.1.0 / 11 | iOS | Share Extension, Maps-link parsing, exact-tracking-ID dedupe on all paths, version alignment with Android |
 | 2.1.0 / 3 | Android | Share/geo: receivers, Maps-link parsing, provenance fields, exact-tracking-ID dedupe on all paths, 7-day PII purge, privacy copy |
 | 1.2.0 / 10 | iOS | Field parity, 7-day PII purge with Cleared badge, matching privacy copy |
 | 2.0.0 / 2 | Android | Parity with iOS 1.1.0: enriched index, lock, four destinations |

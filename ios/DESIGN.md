@@ -1,4 +1,4 @@
-# RoutePilot iOS — Design System (v1.2.0, build 10)
+# RoutePilot iOS — Design System (v2.1.0, build 11)
 
 ## Design read
 
@@ -109,7 +109,7 @@ System **SF Pro** only (no bundled font). All styles support Dynamic Type; sizes
 
 ## 6. Navigation and information architecture
 
-Four tabs: **Route, Scan, Map, Archive**.
+Four tabs: **Route, Scan, Map, Archive**. The Share Extension is an external entry point into the Add Stop form, not a fifth tab.
 
 - **Route** — progress hero, Scan / Navigate all / **Open in Google Maps** buttons, filter chips, stop cards. Ellipsis button opens the options sheet: Summary, Open in Google Maps, Backup, Restore, AI settings, "Restrict stops to current area" toggle, Reset.
 - **Scan** — camera entry point and the AI/Vision scan flow.
@@ -151,7 +151,10 @@ Full-screen map with numbered burnt-orange markers and a polyline in `#C2410C`. 
 List of archived routes with date and stop counts. Read-only. When every stop on an archived route has an expired `archivedAt`, show a small success-coloured "Cleared" label on that route row.
 
 ### Add stop form
-Editable Address, Label, Recipient, Phone, Window start/end, Tracking ID, Source (same six values as Scan, defaults to `manual`) and Raw text.
+Editable Address, Label, Recipient, Phone, Window start/end, Tracking ID, Source (same six values as Scan, defaults to `manual`) and Raw text. The same form is reused for incoming share drafts: it opens pre-filled with a source badge (`share` or `geo`) and, when parsing failed, the plain-English reason directly above the fields.
+
+### Incoming share draft (v2.1.0)
+The **Share to RoutePilot** extension accepts text and web URLs and reads Maps directions links, `?q=` links, goo.gl short links, plain coordinate pairs and `geo:` URIs. Short links are resolved with a 5-second timeout; offline, the original URL is handed back for a host-app retry. Raw text is capped at 1,000 characters. Handoff uses `routepilot://draft?...` with percent-encoded query items — no App Groups, no keychain sharing. The host reverse-geocodes coordinates-only drafts, optionally applies the existing consent/key lucif fallback to failed share text, then opens the Add Stop form above. When the tracking ID matches a stored stop, a `Duplicate tracking ID` alert offers **Open existing**, **Add anyway** and **Skip**; "Add anyway" keeps the same tracking ID. CSV import skips duplicate rows and reports the skipped count in the final message.
 
 ### Loading screen
 A route line draws itself between two pins over 800 ms. Both pins sit exactly at the path endpoints: lower-left `(24, 104)` and upper-right `(166, 22)` in the 190 × 120 animation frame. The loading screen stays up while location and notification permissions are requested and answered, with an 800 ms minimum; then it cross-fades into the Route tab. Wordmark "RoutePilot" and the tagline "Your route, sorted." sit below the mark. A denied permission never blocks entry — one short guidance message appears after launch. No infinite loops.
@@ -203,6 +206,8 @@ Keep sentences short and literal. No exclamation marks, no "Oops", no emoji.
 - **Data**: local SwiftData only. JSON backup and restore via the options sheet. No account, no sync, no backend.
 - **Stop fields (v1.2.0)**: `trackingId`, `source` and `rawText` are editable on Add Stop and the scan confirm sheet. `source` is stored as one of the plain strings `share`, `geo`, `scan`, `csv`, `manual`, `lucif`. JSON backups carry all three fields; decoding older backups fills missing keys with empty strings / `manual`.
 - **Retention (v1.2.0)**: reset stamps `archivedAt` on each stop of the archived route. On launch, stops on inactive routes — and restored stops with no route — whose `archivedAt` is at least 7 days old have recipient, label, phone, notes, failure note, retry time, window start/end and raw text cleared. Address, coordinates, tracking ID, status, order index, failure reason, priority, id, `archivedAt` and `source` survive. Stops with no `archivedAt` are never purged, and the active route is never touched. The cutoff is a pure `RetentionPolicy.isExpired` predicate, unit tested without a model container. No network or geocoding behaviour changes.
+- **Share (v2.1.0)**: the `MapsLinkParser` is pure Swift in a source file shared by the app and the extension, mirroring Android's `domain/MapsLinkParser.kt` accepted shapes and failure reasons. The extension resolves goo.gl links with a short timeout and hands back the original URL when offline; it never calls lucif. Handoff is a `routepilot://draft` URL built from `URLComponents`; raw text is capped at 1,000 characters. The host handles the URL, reverse-geocodes coordinates-only drafts with `CLGeocoder` and opens the existing Add Stop form.
+- **Duplicates (v2.1.0)**: a single pure exact-match helper on non-blank tracking IDs serves manual Add, Scan confirm, CSV import and share handoff. The three-choice alert (Open existing / Add anyway / Skip) is used by the first three interactive paths; CSV drops duplicates and reports the count. "Add anyway" preserves the tracking ID on the second row.
 
 ---
 
@@ -255,3 +260,6 @@ Source artwork: `design-assets/icon-source.png` (the chosen parcel + route-pin m
 - [ ] Full device walkthrough completed by the owner.
 - [ ] v1.2.0: Add Stop and Scan expose tracking ID, source and raw text; backups round-trip the new fields and old backups still restore.
 - [ ] v1.2.0: a reset route stamps `archivedAt`; after 7 days its stops lose PII but keep address/coordinates/tracking/status, and the Archive row reads "Cleared".
+- [ ] v2.1.0: Share Extension is embedded in the IPA and appears in the iOS share sheet as "Share to RoutePilot" for text and web URLs.
+- [ ] v2.1.0: unit tests cover every accepted Maps-link shape, both rejections, the draft URL round-trip, the duplicate helper and the retention cutoff.
+- [ ] v2.1.0: simulator UI test opens a `routepilot://draft` URL, checks Add Stop is pre-filled and shows the three-choice duplicate alert.

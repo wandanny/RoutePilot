@@ -20,35 +20,93 @@ targets:
         Release:
           CODE_SIGNING_ALLOWED: NO
 
+  RoutePilotUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: RoutePilotUITests
+    dependencies:
+      - target: RoutePilot
+    settings:
+      configs:
+        Debug:
+          CODE_SIGNING_ALLOWED: NO
+          TEST_TARGET_NAME: RoutePilot
+        Release:
+          CODE_SIGNING_ALLOWED: NO
+          TEST_TARGET_NAME: RoutePilot
+
+  RoutePilotShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: RoutePilotShareExtension
+      - path: Shared/MapsLinkParser.swift
+    settings:
+      configs:
+        Debug:
+          CODE_SIGNING_ALLOWED: NO
+          PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios.ShareExtension
+          MARKETING_VERSION: "2.1.0"
+          CURRENT_PROJECT_VERSION: 11
+        Release:
+          CODE_SIGNING_ALLOWED: NO
+          PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios.ShareExtension
+          MARKETING_VERSION: "2.1.0"
+          CURRENT_PROJECT_VERSION: 11
+    info:
+      path: RoutePilotShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Share to RoutePilot
+        CFBundleName: RoutePilotShareExtension
+        CFBundleShortVersionString: "2.1.0"
+        CFBundleVersion: "11"
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionPointIdentifier: com.apple.share-services
+      minimizeVersioning: false
+
   RoutePilot:
     type: application
     platform: iOS
     sources:
       - path: RoutePilot
+      - path: Shared/MapsLinkParser.swift
     resources:
       - path: RoutePilot/Assets.xcassets
       - path: RoutePilot/taiping-addresses.jsonl
+    dependencies:
+      - target: RoutePilotShareExtension
+        embed: true
     settings:
       configs:
         Debug:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios
-          MARKETING_VERSION: "1.2.0"
-          CURRENT_PROJECT_VERSION: 10
+          MARKETING_VERSION: "2.1.0"
+          CURRENT_PROJECT_VERSION: 11
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         Release:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios
-          MARKETING_VERSION: "1.2.0"
-          CURRENT_PROJECT_VERSION: 10
+          MARKETING_VERSION: "2.1.0"
+          CURRENT_PROJECT_VERSION: 11
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: RoutePilot/Info.plist
       properties:
         CFBundleDisplayName: RoutePilot
         CFBundleName: RoutePilot
-        CFBundleShortVersionString: "1.2.0"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "2.1.0"
+        CFBundleVersion: "11"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.local.routepilot.ios.draft
+            CFBundleURLSchemes:
+              - routepilot
         UIRequiredDeviceCapabilities:
           - arm64
         NSCameraUsageDescription: "RoutePilot uses the camera to read parcel labels."
