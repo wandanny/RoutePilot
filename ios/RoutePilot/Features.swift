@@ -165,6 +165,13 @@ struct ContentView: View {
   }
   private var stops: [StopRecord] { routeStops.sorted { $0.orderIndex < $1.orderIndex } }
 
+  private func isCleared(_ route: RouteRecord) -> Bool {
+    let archivedStops = allStops.filter { $0.route?.id == route.id }
+    guard !archivedStops.isEmpty else { return false }
+    let now = Date()
+    return archivedStops.allSatisfy { RetentionPolicy.isExpired($0.archivedAt, now: now) }
+  }
+
   private var mapBatches: [[StopRecord]] {
     let pending = stops.filter { $0.status == .pending }
     guard !pending.isEmpty else { return [] }
@@ -188,6 +195,7 @@ struct ContentView: View {
       }
       let notificationsAllowed = await NotificationScheduler.requestPermission()
       migrateEstimatedCoordinates()
+      purgeExpiredPII()
       ensureRoute()
       await optimize(silent: true)
       let elapsed = Date().timeIntervalSince(start)
@@ -202,11 +210,8 @@ struct ContentView: View {
     }
     .sheet(isPresented: $showScan) {
       ScanView(
-        onSave: { address, label, recipient, phone, postcode, windowStart, windowEnd in
-          addStop(
-            address: address, label: label, recipient: recipient, phone: phone,
-            postcode: postcode, windowStart: windowStart, windowEnd: windowEnd
-          )
+        onSave: { values in
+          addStop(values)
           showScan = false
         },
         onMessage: { message = $0 },
@@ -214,11 +219,8 @@ struct ContentView: View {
       )
     }
     .sheet(isPresented: $showAdd) {
-      AddStopView { address, label, recipient, phone, windowStart, windowEnd in
-        addStop(
-          address: address, label: label, recipient: recipient, phone: phone,
-          postcode: "", windowStart: windowStart, windowEnd: windowEnd
-        )
+      AddStopView { values in
+        addStop(values)
         showAdd = false
       }
     }
@@ -501,6 +503,12 @@ struct ContentView: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(route.name).font(.system(size: 17, weight: .semibold))
             Text(route.date).font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
+            if isCleared(route) {
+              Text("Cleared")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(RP.success(scheme))
+                .accessibilityLabel("Personal details cleared")
+            }
           }
           .listRowBackground(RP.surface(scheme))
         }
@@ -521,25 +529,31 @@ struct ContentView: View {
     context.insert(RouteRecord(name: "route-\(formatter.string(from: Date()))", date: formatter.string(from: Date()), active: true))
   }
 
-  private func addStop(address: String, label: String, recipient: String, phone: String,
-                       postcode: String, windowStart: String, windowEnd: String) {
-    guard !address.trimmingCharacters(in: .whitespaces).isEmpty else {
+  private func addStop(_ values: StopFormValues) {
+    guard !values.address.trimmingCharacters(in: .whitespaces).isEmpty else {
       message = "Address is required"
       return
     }
-    let fullAddress = postcode.isEmpty ? address : "\(address), \(postcode)"
+    let fullAddress = values.postcode.isEmpty ? values.address : "\(values.address), \(values.postcode)"
     let stop = StopRecord(
       route: activeRoute,
       address: fullAddress,
-      label: label,
-      recipient: recipient,
-      phone: phone,
-      windowStart: windowStart,
-      windowEnd: windowEnd,
-      orderIndex: stops.count
+      label: values.label,
+      recipient: values.recipient,
+      phone: values.phone,
+      windowStart: values.windowStart,
+      windowEnd: values.windowEnd,
+      orderIndex: stops.count,
+      trackingId: values.trackingId,
+      source: values.source,
+      rawText: values.rawText
     )
     context.insert(stop)
-    NotificationScheduler.schedule(label: label.isEmpty ? fullAddress : label, windowStart: windowStart, stopID: stop.id)
+    NotificationScheduler.schedule(
+      label: values.label.isEmpty ? fullAddress : values.label,
+      windowStart: values.windowStart,
+      stopID: stop.id
+    )
     message = RP.Copy.saved
     Task { await optimize(silent: true) }
   }
@@ -562,7 +576,8 @@ struct ContentView: View {
         windowEnd: windowEnd,
         latitude: Double(row["latitude"] ?? ""),
         longitude: Double(row["longitude"] ?? ""),
-        orderIndex: stops.count + count
+        orderIndex: stops.count + count,
+        source: StopSource.csv
       )
       context.insert(stop)
       if !windowStart.isEmpty {
@@ -696,6 +711,12 @@ struct ContentView: View {
     formatter.dateFormat = "yyyy-MM-dd"
     let previous = activeRoute
     previous?.active = false
+    if let previous {
+      let now = Date()
+      for stop in allStops where stop.route?.id == previous.id {
+        stop.archivedAt = now
+      }
+    }
     let fresh = RouteRecord(
       name: "route-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(6))",
       date: formatter.string(from: Date()),
@@ -716,6 +737,26 @@ struct ContentView: View {
     UserDefaults.standard.set(true, forKey: key)
   }
 
+  private func purgeExpiredPII() {
+    let now = Date()
+    var changed = false
+    for stop in allStops {
+      guard stop.route?.active != true,
+            RetentionPolicy.isExpired(stop.archivedAt, now: now) else { continue }
+      stop.recipient = ""
+      stop.label = ""
+      stop.phone = ""
+      stop.notes = ""
+      stop.failureNote = ""
+      stop.retryAt = ""
+      stop.windowStart = ""
+      stop.windowEnd = ""
+      stop.rawText = ""
+      changed = true
+    }
+    if changed { try? context.save() }
+  }
+
   private func makeBackup() -> Data {
     let routes = allRoutes.map { RouteDTO(name: $0.name, date: $0.date, active: $0.active) }
     let stops = allStops.map { stop in
@@ -725,7 +766,8 @@ struct ContentView: View {
         notes: stop.notes, priority: stop.priority, windowStart: stop.windowStart, windowEnd: stop.windowEnd,
         latitude: stop.latitude, longitude: stop.longitude, orderIndex: stop.orderIndex, pinned: stop.pinned,
         status: stop.status, failureReason: stop.failureReason, failureNote: stop.failureNote,
-        retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates
+        retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates,
+        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText
       )
     }
     return (try? JSONEncoder().encode(BackupPayload(routes: routes, stops: stops))) ?? Data()
@@ -744,7 +786,8 @@ struct ContentView: View {
         notes: stop.notes, priority: stop.priority, windowStart: stop.windowStart, windowEnd: stop.windowEnd,
         latitude: stop.latitude, longitude: stop.longitude, orderIndex: stop.orderIndex, pinned: stop.pinned,
         status: stop.status, failureReason: stop.failureReason, failureNote: stop.failureNote,
-        retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates
+        retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates,
+        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText
       ))
     }
     message = "Backup restored"
@@ -752,6 +795,40 @@ struct ContentView: View {
 }
 
 enum StopFilter { case all, pending, done, failed }
+
+struct StopFormValues {
+  var address: String = ""
+  var label: String = ""
+  var recipient: String = ""
+  var phone: String = ""
+  var postcode: String = ""
+  var windowStart: String = ""
+  var windowEnd: String = ""
+  var trackingId: String = ""
+  var source: String = StopSource.manual
+  var rawText: String = ""
+}
+
+struct SourcePicker: View {
+  @Environment(\.colorScheme) private var scheme
+  let title: String
+  @Binding var selection: String
+
+  var body: some View {
+    Picker(title, selection: $selection) {
+      ForEach(StopSource.options, id: \.self) { option in
+        Text(option).tag(option)
+      }
+    }
+    .pickerStyle(.menu)
+    .font(.system(size: 17))
+    .padding(.horizontal, 12)
+    .frame(height: RP.Space.controlHeight)
+    .background(RP.surface(scheme))
+    .clipShape(RoundedRectangle(cornerRadius: RP.Space.inputRadius))
+    .overlay(RoundedRectangle(cornerRadius: RP.Space.inputRadius).stroke(RP.divider(scheme), lineWidth: 1))
+  }
+}
 
 struct MiniMapView: View {
   @Environment(\.colorScheme) private var scheme
@@ -843,6 +920,9 @@ struct OptionsSheet: View {
               .font(.system(size: 13))
               .foregroundStyle(RP.accentText(scheme))
           }
+        }
+        Section {
+          PrivacyNotice()
         }
         row("Reset route", symbol: "arrow.counterclockwise", destructive: true) { showResetAlert = true }
       }
@@ -967,7 +1047,8 @@ struct SummaryView: View {
           }
         }
         Section("About") {
-          Text("Map data © OpenStreetMap contributors, available under ODbL. RoutePilot stores all route data on this device.")
+          PrivacyNotice()
+          Text("Map data © OpenStreetMap contributors, available under ODbL.")
             .font(.system(size: 13))
             .foregroundStyle(RP.secondary(scheme))
         }
@@ -993,6 +1074,19 @@ struct BackupDocument: FileDocument {
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
+struct PrivacyNotice: View {
+  @Environment(\.colorScheme) private var scheme
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("All route data stays on this device")
+        .font(.system(size: 15, weight: .semibold))
+      Text("Label images, failed share text and reverse lookups may use network services when enabled.")
+        .font(.system(size: 13))
+        .foregroundStyle(RP.secondary(scheme))
+    }
+  }
+}
+
 struct ConsentSheet: View {
   @Environment(\.colorScheme) private var scheme
   let onAccept: () -> Void
@@ -1000,8 +1094,9 @@ struct ConsentSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: RP.Space.lg) {
       Text("Improve label reading?").font(.system(size: 22, weight: .bold, design: .rounded))
-      Text("You can send label photos to lucif.ai for AI reading. Addresses may use Nominatim and OSRM for routing. All route data stays on this device; only the label image is sent when you use AI.")
-        .font(.system(size: 17))
+      PrivacyNotice()
+      Text("If you use AI (lucif), label images and share text may be sent for reading. Addresses may also use Nominatim and OSRM for routing.")
+        .font(.system(size: 15))
       Text("You can use on-device reading instead, with no key and no network.")
         .font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
       PrimaryButton(title: "Set AI key", action: onAccept)
@@ -1026,11 +1121,14 @@ struct ScanView: View {
   @State private var phone = ""
   @State private var windowStart = ""
   @State private var windowEnd = ""
+  @State private var trackingId = ""
+  @State private var stopSource: String = StopSource.scan
+  @State private var rawText = ""
   @State private var warnings: [String] = []
   @State private var sourceLabel = ""
   @State private var showSettings = false
   @State private var busy = false
-  let onSave: (String, String, String, String, String, String, String) -> Void
+  let onSave: (StopFormValues) -> Void
   let onMessage: (String) -> Void
   let onConsent: () -> Void
 
@@ -1056,6 +1154,16 @@ struct ScanView: View {
             field("Phone", $phone)
             field("Window start (HH:mm)", $windowStart)
             field("Window end (HH:mm)", $windowEnd)
+            field("Tracking ID", $trackingId)
+            SourcePicker(title: "Source", selection: $stopSource)
+            TextField("Raw text", text: $rawText, axis: .vertical)
+              .lineLimit(2...4)
+              .font(.system(size: 17))
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+              .background(RP.surface(scheme))
+              .clipShape(RoundedRectangle(cornerRadius: RP.Space.inputRadius))
+              .overlay(RoundedRectangle(cornerRadius: RP.Space.inputRadius).stroke(RP.divider(scheme), lineWidth: 1))
             if !warnings.isEmpty {
               Text(warnings.joined(separator: "; "))
                 .font(.system(size: 14)).foregroundStyle(RP.error(scheme))
@@ -1129,7 +1237,18 @@ struct ScanView: View {
       onMessage("Address is required")
       return
     }
-    onSave(address, name, name, phone, postcode, windowStart, windowEnd)
+    onSave(StopFormValues(
+      address: address,
+      label: name,
+      recipient: name,
+      phone: phone,
+      postcode: postcode,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+      trackingId: trackingId,
+      source: stopSource,
+      rawText: rawText
+    ))
     dismiss()
   }
 }
@@ -1144,6 +1263,7 @@ struct AiSettingsView: View {
         SecureField("lucif.ai API key", text: $key)
         Text("Stored in the iOS Keychain. Sending a label uses lucif.ai; addresses may use Nominatim and OSRM.")
           .font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
+        PrivacyNotice()
         Button("Save") { KeychainStore.save(key, key: "lucif_api_key"); dismiss() }
       }
       .scrollContentBackground(.hidden)
@@ -1170,6 +1290,7 @@ struct MapsSettingsView: View {
         Text("Free key from developer.tomtom.com. Stored in the iOS Keychain and used only when the local address index has no match. Leave blank to stay offline-first.")
           .font(.system(size: 14))
           .foregroundStyle(RP.secondary(scheme))
+        PrivacyNotice()
         Button("Save") {
           KeychainStore.save(key, key: "tomtom_api_key")
           dismiss()
@@ -1250,7 +1371,10 @@ struct AddStopView: View {
   @State private var phone = ""
   @State private var windowStart = ""
   @State private var windowEnd = ""
-  let save: (String, String, String, String, String, String) -> Void
+  @State private var trackingId = ""
+  @State private var source: String = StopSource.manual
+  @State private var rawText = ""
+  let save: (StopFormValues) -> Void
 
   var body: some View {
     NavigationStack {
@@ -1261,7 +1385,23 @@ struct AddStopView: View {
         TextField("Phone", text: $phone)
         TextField("Window start (HH:mm)", text: $windowStart)
         TextField("Window end (HH:mm)", text: $windowEnd)
-        Button("Add stop") { save(address, label, recipient, phone, windowStart, windowEnd) }
+        TextField("Tracking ID", text: $trackingId)
+        SourcePicker(title: "Source", selection: $source)
+        TextField("Raw text", text: $rawText, axis: .vertical)
+          .lineLimit(2...4)
+        Button("Add stop") {
+          save(StopFormValues(
+            address: address,
+            label: label,
+            recipient: recipient,
+            phone: phone,
+            windowStart: windowStart,
+            windowEnd: windowEnd,
+            trackingId: trackingId,
+            source: source,
+            rawText: rawText
+          ))
+        }
       }
       .scrollContentBackground(.hidden)
       .background(RP.canvas(scheme))

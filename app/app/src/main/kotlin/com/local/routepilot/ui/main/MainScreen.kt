@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -63,6 +65,8 @@ import com.local.routepilot.data.TomTomClient
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteInfo
 import com.local.routepilot.domain.Stop
+import com.local.routepilot.domain.StopDraft
+import com.local.routepilot.domain.StopSource
 import com.local.routepilot.domain.StopStatus
 import com.local.routepilot.ui.map.NavigationScreen
 import com.local.routepilot.ui.scan.LabelScannerScreen
@@ -77,6 +81,8 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
   val state by viewModel.uiState.collectAsState(RoutePilotUiState())
   val batchIndex by viewModel.batchIndex.collectAsState(0)
   val sourceLabel by viewModel.sourceLabel.collectAsState("")
+  val incoming by viewModel.incoming.collectAsState(null)
+  val hasPurgedStops by viewModel.hasPurgedStops.collectAsState(false)
   val snackbar = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
   val reduceMotion = rememberReducedMotion()
@@ -213,7 +219,7 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
           onFail = { failTarget = it },
           onNavigate = { viewModel.navigate(context, it) },
         )
-        3 -> ArchiveList(state.routes)
+        3 -> ArchiveList(state.routes, hasPurgedStops)
       }
     }
   }
@@ -242,6 +248,7 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
       doneCount = doneCount,
       failedCount = failedCount,
       isLocked = isLocked,
+      hasPurgedStops = hasPurgedStops,
       onDismiss = { showOptions = false },
       onSummary = { showOptions = false; showSummary = true },
       onBackup = { showOptions = false; backup.launch("routepilot-backup.json") },
@@ -312,9 +319,27 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
         notes = fields[4], priority = fields[5].toIntOrNull() ?: 0,
         windowStart = fields[6], windowEnd = fields[7],
         latitude = fields[8].toDoubleOrNull(), longitude = fields[9].toDoubleOrNull(),
+        trackingId = fields[10],
+        source = StopSource.entries.firstOrNull { it.key.equals(fields[11], ignoreCase = true) } ?: StopSource.MANUAL,
+        rawText = fields[12],
       )
       showAdd = false
     })
+  }
+
+  incoming?.let { state ->
+    IncomingDraftDialog(
+      state = state,
+      isLocked = isLocked,
+      onDismiss = { viewModel.dismissIncoming() },
+      onOpenExisting = { existing ->
+        viewModel.dismissIncoming()
+        detailStop = existing
+      },
+      onAccept = { draft, fields, force ->
+        viewModel.acceptIncoming(draft, fields, force)
+      },
+    )
   }
 
   detailStop?.let { stop ->
@@ -712,15 +737,25 @@ private fun ScanTab(sourceLabel: String, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ArchiveList(routes: List<RouteInfo>) {
+private fun ArchiveList(routes: List<RouteInfo>, hasPurgedStops: Boolean) {
   val archived = routes.filter { !it.active }
-  if (archived.isEmpty()) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No archived routes yet.") }
-    return
-  }
-  LazyColumn {
-    items(archived, key = { it.id }) { route ->
-      Text("${route.name} · ${route.date}", modifier = Modifier.padding(8.dp))
+  Column(Modifier.fillMaxSize()) {
+    if (hasPurgedStops) {
+      Text(
+        "Cleared: some older stops with personal details were removed from this device.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+      )
+    }
+    if (archived.isEmpty()) {
+      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No archived routes yet.") }
+    } else {
+      LazyColumn {
+        items(archived, key = { it.id }) { route ->
+          Text("${route.name} · ${route.date}", modifier = Modifier.padding(8.dp))
+        }
+      }
     }
   }
 }
@@ -732,6 +767,7 @@ private fun OptionsDialog(
   doneCount: Int,
   failedCount: Int,
   isLocked: Boolean,
+  hasPurgedStops: Boolean,
   onDismiss: () -> Unit,
   onSummary: () -> Unit,
   onBackup: () -> Unit,
@@ -756,6 +792,23 @@ private fun OptionsDialog(
             "Pending $pendingCount · Done $doneCount · Failed $failedCount",
             style = MaterialTheme.typography.labelMedium,
           )
+          Text(
+            "All route data stays on this device",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            "Label images, failed share text and reverse lookups may use network services when enabled.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (hasPurgedStops) {
+            Text(
+              "Cleared: some older stops with personal details were removed from this device.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           OptionsRow("Summary", onSummary)
           OptionsRow("Open in Google Maps", onMaps)
           OptionsRow("Backup", onBackup)
@@ -904,7 +957,8 @@ private fun AiSettingsDialog(context: Context, onDismiss: () -> Unit) {
           modifier = Modifier.fillMaxWidth(),
         )
         Text(
-          "Stored encrypted on this device. Leave blank to use on-device reading only.",
+          "Stored encrypted on this device. With consent, label images and shared text may be sent to " +
+            "lucif for reading. Leave blank to use on-device reading only.",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -991,6 +1045,9 @@ private fun AddStopDialog(onDismiss: () -> Unit, onAdd: (Array<String>) -> Unit)
   var end by remember { mutableStateOf("") }
   var lat by remember { mutableStateOf("") }
   var lon by remember { mutableStateOf("") }
+  var trackingId by remember { mutableStateOf("") }
+  var source by remember { mutableStateOf(StopSource.MANUAL.key) }
+  var rawText by remember { mutableStateOf("") }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Add stop") },
@@ -1006,6 +1063,9 @@ private fun AddStopDialog(onDismiss: () -> Unit, onAdd: (Array<String>) -> Unit)
         OutlinedTextField(end, { end = it }, label = { Text("Window end") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(lat, { lat = it }, label = { Text("Latitude") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(lon, { lon = it }, label = { Text("Longitude") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(trackingId, { trackingId = it }, label = { Text("Tracking ID") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(source, { source = it }, label = { Text("Source") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(rawText, { rawText = it }, label = { Text("Raw text") }, modifier = Modifier.fillMaxWidth())
       }
     },
     confirmButton = {
@@ -1015,12 +1075,96 @@ private fun AddStopDialog(onDismiss: () -> Unit, onAdd: (Array<String>) -> Unit)
             address, label, recipient, phone, notes,
             priority.toIntOrNull()?.toString() ?: "0", start, end,
             lat.toDoubleOrNull()?.toString().orEmpty(), lon.toDoubleOrNull()?.toString().orEmpty(),
+            trackingId, source, rawText,
           ),
         )
       }) { Text("Add") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
+}
+
+@Composable
+private fun IncomingDraftDialog(
+  state: IncomingState,
+  isLocked: Boolean,
+  onDismiss: () -> Unit,
+  onOpenExisting: (Stop) -> Unit,
+  onAccept: (StopDraft, IncomingFields, Boolean) -> Unit,
+) {
+  var label by remember(state.draft) { mutableStateOf(state.draft.label) }
+  var address by remember(state.draft) { mutableStateOf(state.draft.address) }
+  var recipient by remember(state.draft) { mutableStateOf("") }
+  var phone by remember(state.draft) { mutableStateOf("") }
+  var trackingId by remember(state.draft) { mutableStateOf(state.draft.trackingId) }
+  var rawText by remember(state.draft) { mutableStateOf(state.draft.rawText) }
+
+  fun fields(): IncomingFields = IncomingFields(label, address, recipient, phone, trackingId, rawText)
+
+  Dialog(onDismissRequest = onDismiss) {
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(20.dp),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Column(
+        Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text("Incoming stop", style = MaterialTheme.typography.titleLarge)
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = MaterialTheme.colorScheme.primary,
+        ) {
+          Text(
+            state.draft.source.key,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+        if (state.busy) {
+          Text("Reading link…", style = MaterialTheme.typography.labelMedium)
+        }
+        if (state.draft.failureReason.isNotBlank()) {
+          Text(
+            "This link could not be read: ${state.draft.failureReason}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+        if (state.note.isNotBlank()) {
+          Text(state.note, style = MaterialTheme.typography.bodySmall)
+        }
+        if (isLocked) {
+          Text(
+            "Added to the end of the locked route; no re-planning",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        OutlinedTextField(label, { label = it }, label = { Text("Label") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(address, { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(recipient, { recipient = it }, label = { Text("Recipient") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(trackingId, { trackingId = it }, label = { Text("Tracking ID") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+          rawText, { rawText = it }, label = { Text("Raw text") },
+          modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          val duplicate = state.duplicate
+          if (duplicate != null) {
+            TextButton(onClick = { onOpenExisting(duplicate) }) { Text("Open existing") }
+            TextButton(onClick = { onAccept(state.draft, fields(), true) }) { Text("Add anyway") }
+          } else {
+            TextButton(onClick = { onAccept(state.draft, fields(), false) }) { Text("Add") }
+          }
+          TextButton(onClick = onDismiss) { Text("Skip") }
+        }
+      }
+    }
+  }
 }
 
 @Composable

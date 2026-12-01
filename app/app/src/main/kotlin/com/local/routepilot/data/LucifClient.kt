@@ -84,22 +84,26 @@ class LucifClient(private val settings: AiSettings) {
     parseFields(content)
   }
 
-  suspend fun estimateCoordinates(address: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
-    runCatching {
+  suspend fun extractFromShare(rawText: String, latitude: Double?, longitude: Double?): CloudFields =
+    withContext(Dispatchers.IO) {
+      val key = settings.apiKey()
+      require(key.isNotBlank()) { "Set an API key in AI settings first" }
+      val locationHint = if (latitude != null && longitude != null) {
+        " The share also contained coordinates $latitude, $longitude."
+      } else {
+        ""
+      }
+      val prompt = SHARE_PROMPT + locationHint
       val body = buildJsonObject {
         put("model", "lucif")
-        put("max_tokens", 120)
+        put("max_tokens", 250)
         put(
           "messages",
           buildJsonArray {
             add(
               buildJsonObject {
                 put("role", "user")
-                put(
-                  "content",
-                  "Estimate latitude and longitude for this Malaysian delivery address: $address. " +
-                    "Return ONLY compact JSON: {\"lat\":number,\"lon\":number}",
-                )
+                put("content", prompt + "\n\n" + rawText.take(2000))
               },
             )
           },
@@ -107,24 +111,21 @@ class LucifClient(private val settings: AiSettings) {
       }.toString()
       val request = Request.Builder()
         .url(ENDPOINT)
-        .addHeader("Authorization", "Bearer ${settings.apiKey()}")
+        .addHeader("Authorization", "Bearer $key")
         .addHeader("Content-Type", "application/json")
         .post(body.toRequestBody(JSON_MEDIA))
         .build()
-      val raw = client.newCall(request).execute().use { it.body?.string().orEmpty() }
+      val raw = client.newCall(request).execute().use { response ->
+        val text = response.body?.string().orEmpty()
+        if (!response.isSuccessful) error("Service returned ${response.code}: ${text.take(120)}")
+        text
+      }
       val root = JSON.parseToJsonElement(raw).jsonObject
       val content = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
         ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
         ?: error("No content in response")
-      val start = content.indexOf('{')
-      val end = content.lastIndexOf('}')
-      require(start >= 0 && end > start) { "No JSON in geocoding response" }
-      val obj = JSON.parseToJsonElement(content.substring(start, end + 1)).jsonObject
-      val lat = obj["lat"]?.toString()?.toDoubleOrNull() ?: return@runCatching null
-      val lon = obj["lon"]?.toString()?.toDoubleOrNull() ?: return@runCatching null
-      lat to lon
-    }.getOrNull()
-  }
+      parseFields(content)
+    }
 
   companion object {
     private const val ENDPOINT = "https://lucif.ai/v1/chat/completions"
@@ -133,6 +134,10 @@ class LucifClient(private val settings: AiSettings) {
     private const val PROMPT =
       "Read this parcel label. Return ONLY compact JSON: {\"name\":...,\"address\":...,\"postcode\":...} " +
         "for the RECIPIENT, not the sender. Use null if unknown."
+    private const val SHARE_PROMPT =
+      "Read this shared delivery text and return ONLY compact JSON: " +
+        "{\"name\":...,\"address\":...,\"postcode\":...} for the recipient. " +
+        "Never return coordinates. Use null if unknown."
 
     fun parseFields(raw: String): CloudFields {
       val start = raw.indexOf('{')

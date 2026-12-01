@@ -82,6 +82,14 @@ Only one accent hue is used. The darker coral is for text and small icons where 
 - The opening route-line drawing also acts as the app-switcher cover: branded charcoal panel with the logo, "RoutePilot" wordmark and "Your route, sorted.", shown while loading and when the app goes to the background.
 - Accessibility: 48dp targets, system font scaling without clipping, screen-reader labels on every control, status by word and symbol, and Reduce Motion replaces the route-line draw with a cross-fade.
 
+## External input and retention (v2.1)
+
+- The share/`geo:` confirm sheet is a Material 3 bottom sheet, never a full screen. It shows a source badge (share / geo / scan / csv / manual / lucif), editable Label, Address, Recipient, Phone, Tracking ID and Raw text, and a short locked-route note when applicable.
+- Parse failures explain why in plain text above the editable fields; they never silently discard what was shared.
+- Duplicate matches offer Open existing / Add anyway / Skip. The destructive or irreversible choice is never the default.
+- Archive entries whose PII has been purged carry a small "Cleared" label; the address and map pin remain visible, so the list still looks like a route history rather than an emptied one.
+- The privacy statement sits under the counts in Route options, in the same small secondary text as the existing "stored on this device" copy.
+
 ## Agent Prompt Guide
 - Use Material 3 components with the tokens above.
 - Accent fill appears at most three times per screen.

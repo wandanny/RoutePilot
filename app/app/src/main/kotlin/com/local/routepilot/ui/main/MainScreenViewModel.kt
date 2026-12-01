@@ -5,15 +5,21 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.local.routepilot.data.AiSettings
 import com.local.routepilot.data.DeviceLocationProvider
+import com.local.routepilot.data.LucifClient
 import com.local.routepilot.data.PlanResult
+import com.local.routepilot.data.ReverseGeocoder
 import com.local.routepilot.data.RoutePlanner
 import com.local.routepilot.data.RouteRepository
+import com.local.routepilot.domain.AddResult
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteEngine
 import com.local.routepilot.domain.RouteInfo
 import com.local.routepilot.domain.RouteLinks
 import com.local.routepilot.domain.Stop
+import com.local.routepilot.domain.StopDraft
+import com.local.routepilot.domain.StopSource
 import com.local.routepilot.domain.StopStatus
 import com.local.routepilot.notifications.DeliveryNotifications
 import kotlinx.coroutines.Job
@@ -49,22 +55,45 @@ data class RoutePilotUiState(
   val plan: PlanState = PlanState(),
 )
 
+data class IncomingFields(
+  val label: String,
+  val address: String,
+  val recipient: String,
+  val phone: String,
+  val trackingId: String,
+  val rawText: String,
+)
+
+data class IncomingState(
+  val draft: StopDraft,
+  val duplicate: Stop? = null,
+  val busy: Boolean = false,
+  val note: String = "",
+)
+
 class MainScreenViewModel(
   private val repository: RouteRepository,
   private val planner: RoutePlanner,
   private val locationProvider: DeviceLocationProvider,
+  private val settings: AiSettings,
+  private val lucif: LucifClient,
+  private val reverseGeocoder: ReverseGeocoder,
 ) : ViewModel() {
   private val origin = MutableStateFlow<Pair<Double, Double>?>(null)
   private val message = MutableStateFlow<String?>(null)
   private val _plan = MutableStateFlow(PlanState())
   private val _sourceLabel = MutableStateFlow("")
   private val _batchIndex = MutableStateFlow(0)
+  private val _incoming = MutableStateFlow<IncomingState?>(null)
+  private val _hasPurgedStops = MutableStateFlow(false)
   private var appContext: Context? = null
   private var lastCompleted: Long? = null
   private var plannerJob: Job? = null
 
   val sourceLabel: StateFlow<String> = _sourceLabel.asStateFlow()
   val batchIndex: StateFlow<Int> = _batchIndex.asStateFlow()
+  val incoming: StateFlow<IncomingState?> = _incoming.asStateFlow()
+  val hasPurgedStops: StateFlow<Boolean> = _hasPurgedStops.asStateFlow()
 
   val mapBatches: List<List<Stop>>
     get() = uiState.value.stops
@@ -79,6 +108,9 @@ class MainScreenViewModel(
     viewModelScope.launch {
       runCatching { repository.ensureActiveRoute() }
       _ready.value = true
+    }
+    viewModelScope.launch {
+      runCatching { repository.hasPurgedStops() }.getOrNull()?.let { _hasPurgedStops.value = it }
     }
   }
 
@@ -234,9 +266,110 @@ class MainScreenViewModel(
     }
   }
 
+  fun prepareIncoming(draft: StopDraft) {
+    viewModelScope.launch {
+      _incoming.value = IncomingState(draft = draft, busy = true)
+      var working = draft
+      var note = ""
+      val latitude = working.latitude
+      val longitude = working.longitude
+      if (latitude != null && longitude != null && (working.label.isBlank() || working.address.isBlank())) {
+        val label = runCatching { reverseGeocoder.label(latitude, longitude) }.getOrDefault("")
+        if (label.isNotBlank()) {
+          working = working.copy(
+            label = working.label.ifBlank { label },
+            address = working.address.ifBlank { label },
+          )
+        }
+      }
+      if (working.failureReason.isNotBlank() && settings.hasConsent() && settings.apiKey().isNotBlank()) {
+        val fields = runCatching { lucif.extractFromShare(working.rawText, latitude, longitude) }.getOrNull()
+        if (fields != null) {
+          val postcode = fields.postcode.orEmpty()
+          val address = listOf(fields.address.orEmpty(), postcode)
+            .filter { it.isNotBlank() }.distinct().joinToString(", ")
+          val name = fields.name.orEmpty()
+          if (name.isNotBlank() || address.isNotBlank()) {
+            working = working.copy(
+              label = name.ifBlank { working.label },
+              address = address.ifBlank { working.address },
+              source = StopSource.LUCIF,
+              failureReason = "",
+            )
+            note = "Shared text read by lucif"
+          }
+        }
+      }
+      val duplicate = if (working.trackingId.isNotBlank()) {
+        runCatching { repository.findByTrackingId(working.trackingId) }.getOrNull()
+      } else {
+        null
+      }
+      _incoming.value = IncomingState(draft = working, duplicate = duplicate, note = note)
+    }
+  }
+
+  fun acceptIncoming(draft: StopDraft, fields: IncomingFields, force: Boolean = false) {
+    viewModelScope.launch {
+      val address = fields.address.trim()
+      if (address.isBlank()) {
+        message.value = "Address is required"
+        return@launch
+      }
+      val route = repository.activeRoute.first()
+      if (route == null) {
+        message.value = "No active route"
+        return@launch
+      }
+      val stop = Stop(
+        routeId = route.id,
+        address = address,
+        label = fields.label.trim(),
+        recipient = fields.recipient.trim(),
+        phone = fields.phone.trim(),
+        notes = if (draft.failureReason.isNotBlank()) "Share issue: ${draft.failureReason}" else "",
+        latitude = draft.latitude,
+        longitude = draft.longitude,
+        trackingId = fields.trackingId.trim(),
+        source = draft.source,
+        rawText = fields.rawText,
+      )
+      val result = if (force && stop.trackingId.isNotBlank()) {
+        val inserted = repository.addStop(stop.copy(trackingId = ""))
+        if (inserted is AddResult.Added) {
+          val created = repository.stopsNow(route.id).firstOrNull { it.id == inserted.id }
+          if (created != null) repository.updateStops(listOf(created.copy(trackingId = stop.trackingId)))
+        }
+        inserted
+      } else {
+        repository.addStop(stop)
+      }
+      when (result) {
+        is AddResult.Duplicate -> {
+          _incoming.value = IncomingState(draft = draft, duplicate = result.existing)
+          message.value = "That tracking ID already exists"
+        }
+        is AddResult.Added -> {
+          _incoming.value = null
+          message.value = if (route.locked) {
+            "Added to the end of the locked route; no re-planning"
+          } else {
+            "Stop added"
+          }
+          if (!route.locked) refreshPlan()
+        }
+      }
+    }
+  }
+
+  fun dismissIncoming() {
+    _incoming.value = null
+  }
+
   fun addStop(
     address: String, label: String, recipient: String, phone: String, notes: String,
     priority: Int, windowStart: String, windowEnd: String, latitude: Double?, longitude: Double?,
+    trackingId: String, source: StopSource, rawText: String,
   ) {
     if (address.isBlank()) {
       message.value = "Address is required"
@@ -248,18 +381,29 @@ class MainScreenViewModel(
         message.value = "No active route"
         return@launch
       }
-      repository.addStop(
+      val addedId = when (val result = repository.addStop(
         Stop(
           routeId = route.id, address = address.trim(), label = label.trim(),
           recipient = recipient.trim(), phone = phone.trim(), notes = notes.trim(),
           priority = priority, windowStart = windowStart.trim(), windowEnd = windowEnd.trim(),
-          latitude = latitude, longitude = longitude,
+          latitude = latitude, longitude = longitude, trackingId = trackingId.trim(),
+          source = source, rawText = rawText,
         ),
-      )
-      val created = repository.stopsNow(route.id).maxByOrNull { it.id }
+      )) {
+        is AddResult.Added -> result.id
+        is AddResult.Duplicate -> {
+          message.value = "Duplicate tracking ID ${result.existing.trackingId} — stop not added"
+          return@launch
+        }
+      }
+      val created = repository.stopsNow(route.id).firstOrNull { it.id == addedId }
       if (created != null && created.windowStart.isNotBlank()) scheduleReminder(created)
-      message.value = "Stop added"
-      refreshPlan()
+      message.value = if (route.locked) {
+        "Added to the end of the locked route; no re-planning"
+      } else {
+        "Stop added"
+      }
+      if (!route.locked) refreshPlan()
     }
   }
 

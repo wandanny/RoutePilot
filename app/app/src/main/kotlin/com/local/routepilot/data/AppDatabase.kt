@@ -57,6 +57,9 @@ data class StopEntity(
   val retryAt: String,
   val trackingId: String = "",
   val estimatedCoordinates: Boolean = false,
+  val source: String = "manual",
+  val rawText: String = "",
+  val archivedAt: Long? = null,
 )
 
 @Entity(tableName = "geocode_cache")
@@ -130,6 +133,24 @@ interface RouteDao {
 
   @Update suspend fun updateStops(stops: List<StopEntity>)
 
+  @Query("UPDATE stops SET archivedAt = :now WHERE routeId = :routeId AND archivedAt IS NULL")
+  suspend fun stampArchived(routeId: Long, now: Long)
+
+  @Query(
+    "UPDATE stops SET recipient = '', label = '', phone = '', notes = '', " +
+      "failureNote = '', retryAt = '', windowStart = '', windowEnd = '', rawText = '' " +
+      "WHERE archivedAt IS NOT NULL AND archivedAt <= :cutoff " +
+      "AND routeId IN (SELECT id FROM routes WHERE active = 0)",
+  )
+  suspend fun purgeExpiredPII(cutoff: Long): Int
+
+  @Query(
+    "SELECT COUNT(*) FROM stops WHERE archivedAt IS NOT NULL AND " +
+      "recipient = '' AND phone = '' AND rawText = '' AND " +
+      "routeId IN (SELECT id FROM routes WHERE active = 0)",
+  )
+  suspend fun purgedCount(): Int
+
   @Query("UPDATE routes SET active = 0")
   suspend fun archiveAllRoutes()
 
@@ -170,9 +191,17 @@ val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
   }
 }
 
+val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+  override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE stops ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+    db.execSQL("ALTER TABLE stops ADD COLUMN rawText TEXT NOT NULL DEFAULT ''")
+    db.execSQL("ALTER TABLE stops ADD COLUMN archivedAt INTEGER")
+  }
+}
+
 @Database(
   entities = [RouteEntity::class, StopEntity::class, GeocodeCacheEntity::class],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 @TypeConverters(Converters::class)

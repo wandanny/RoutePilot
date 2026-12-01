@@ -2,18 +2,17 @@ package com.local.routepilot.data
 
 import android.content.Context
 import androidx.room.Room
+import com.local.routepilot.domain.AddResult
 import com.local.routepilot.domain.FailureReason
+import com.local.routepilot.domain.RetentionPolicy
 import com.local.routepilot.domain.RouteInfo
 import com.local.routepilot.domain.Stop
+import com.local.routepilot.domain.StopSource
 import com.local.routepilot.domain.StopStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.encoding.Decoder
-import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
@@ -21,32 +20,18 @@ import java.util.Date
 import java.util.Locale
 
 @Serializable
+data class BackupRoute(val id: Long, val name: String, val date: String, val active: Boolean)
+
+@Serializable
 data class BackupPayload(
-  @Serializable(with = BackupRouteSerializer::class) val routes: List<RouteInfo>,
+  val routes: List<BackupRoute>,
   val stops: List<Stop>,
 )
-
-private object BackupRouteSerializer : KSerializer<RouteInfo> {
-  @Serializable
-  private data class RouteData(val id: Long, val name: String, val date: String, val active: Boolean)
-
-  private val delegate = RouteData.serializer()
-  override val descriptor: SerialDescriptor = delegate.descriptor
-
-  override fun serialize(encoder: Encoder, value: RouteInfo) {
-    delegate.serialize(encoder, RouteData(value.id, value.name, value.date, value.active))
-  }
-
-  override fun deserialize(decoder: Decoder): RouteInfo {
-    val data = delegate.deserialize(decoder)
-    return RouteInfo(id = data.id, name = data.name, date = data.date, active = data.active)
-  }
-}
 
 class RouteRepository(private val context: Context) {
   private val settings by lazy { AiSettings(context) }
   private val db = Room.databaseBuilder(context, AppDatabase::class.java, "routepilot.db")
-    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     .build()
   private val dao = db.routeDao()
   private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
@@ -78,6 +63,8 @@ class RouteRepository(private val context: Context) {
   suspend fun cachedPoint(key: String): Pair<Double, Double>? =
     dao.cache(key)?.let { it.latitude to it.longitude }
 
+  suspend fun cachedLabel(key: String): String? = dao.cache(key)?.source
+
   suspend fun saveCache(key: String, lat: Double, lon: Double, source: String) {
     dao.insertCache(
       GeocodeCacheEntity(
@@ -105,53 +92,77 @@ class RouteRepository(private val context: Context) {
   }
 
   suspend fun newRoute(name: String): Long {
+    val activeId = dao.activeRoute().first()?.id
+    if (activeId != null) dao.stampArchived(activeId, System.currentTimeMillis())
     dao.archiveAllRoutes()
     val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     return dao.insertRoute(RouteEntity(name = name, date = date, active = true))
   }
 
+  suspend fun purgeExpiredPII(nowMillis: Long = System.currentTimeMillis()): Int =
+    dao.purgeExpiredPII(nowMillis - RetentionPolicy.WINDOW_MS)
+
+  suspend fun hasPurgedStops(): Boolean = dao.purgedCount() > 0
+
   suspend fun importCsv(text: String): Pair<Int, List<String>> {
     val parsed = CsvParser.parse(text)
     val stopFields = parsed.headers.filter {
-      it in setOf("address", "label", "recipient", "phone", "notes", "priority", "windowstart", "windowend", "latitude", "lat", "longitude", "lon", "lng")
+      it in setOf("address", "label", "recipient", "phone", "notes", "priority", "windowstart", "windowend", "latitude", "lat", "longitude", "lon", "lng", "trackingid", "source")
     }
     if ("address" !in stopFields) return 0 to listOf("No 'address' column found")
 
     ensureActiveRoute()
     val routeId = dao.activeRoute().first()?.id ?: return 0 to listOf("No active route")
     var index = (dao.maxOrderIndex(routeId) ?: -1) + 1
+    val seenTracking = mutableSetOf<String>()
+    val duplicates = mutableListOf<String>()
     val entities = parsed.rows.mapNotNull { row ->
       val address = CsvParser.field(row, "address")
-      if (address.isBlank()) {
-        null
-      } else {
-        StopEntity(
-          routeId = routeId,
-          address = address,
-          label = CsvParser.field(row, "label", "name"),
-          recipient = CsvParser.field(row, "recipient", "customer"),
-          phone = CsvParser.field(row, "phone"),
-          notes = CsvParser.field(row, "notes"),
-          priority = CsvParser.field(row, "priority").toIntOrNull() ?: 0,
-          windowStart = CsvParser.field(row, "windowstart", "window_start", "start"),
-          windowEnd = CsvParser.field(row, "windowend", "window_end", "end"),
-          latitude = CsvParser.field(row, "latitude", "lat").toDoubleOrNull(),
-          longitude = CsvParser.field(row, "longitude", "lon", "lng").toDoubleOrNull(),
-          orderIndex = index++,
-          pinned = false,
-          status = StopStatus.PENDING,
-          failureReason = null,
-          failureNote = "",
-          retryAt = "",
-        )
+      val trackingId = CsvParser.field(row, "trackingid")
+      when {
+        address.isBlank() -> null
+        trackingId.isNotBlank() && (trackingId in seenTracking || findByTrackingId(trackingId) != null) -> {
+          duplicates.add("Skipped duplicate tracking ID $trackingId")
+          null
+        }
+        else -> {
+          if (trackingId.isNotBlank()) seenTracking.add(trackingId)
+          StopEntity(
+            routeId = routeId,
+            address = address,
+            label = CsvParser.field(row, "label", "name"),
+            recipient = CsvParser.field(row, "recipient", "customer"),
+            phone = CsvParser.field(row, "phone"),
+            notes = CsvParser.field(row, "notes"),
+            priority = CsvParser.field(row, "priority").toIntOrNull() ?: 0,
+            windowStart = CsvParser.field(row, "windowstart", "window_start", "start"),
+            windowEnd = CsvParser.field(row, "windowend", "window_end", "end"),
+            latitude = CsvParser.field(row, "latitude", "lat").toDoubleOrNull(),
+            longitude = CsvParser.field(row, "longitude", "lon", "lng").toDoubleOrNull(),
+            orderIndex = index++,
+            pinned = false,
+            status = StopStatus.PENDING,
+            failureReason = null,
+            failureNote = "",
+            retryAt = "",
+            trackingId = trackingId,
+            source = parseSource(CsvParser.field(row, "source")).key,
+          )
+        }
       }
     }
     dao.insertStops(entities)
-    return entities.size to parsed.errors
+    return entities.size to (parsed.errors + duplicates)
   }
 
-  suspend fun addStop(stop: Stop) {
-    dao.insertStop(stop.toEntity())
+  suspend fun addStop(stop: Stop): AddResult {
+    if (stop.trackingId.isNotBlank()) {
+      val existing = findByTrackingId(stop.trackingId)
+      if (existing != null) return AddResult.Duplicate(existing)
+    }
+    val index = (dao.maxOrderIndex(stop.routeId) ?: -1) + 1
+    val id = dao.insertStop(stop.copy(orderIndex = index).toEntity())
+    return AddResult.Added(id)
   }
 
   suspend fun updateStops(stops: List<Stop>) {
@@ -179,7 +190,9 @@ class RouteRepository(private val context: Context) {
   }
 
   suspend fun exportBackup(): String {
-    val routeList = dao.routes().first().map { it.toDomain() }
+    val routeList = dao.routes().first().map {
+      BackupRoute(id = it.id, name = it.name, date = it.date, active = it.active)
+    }
     val stopList = dao.routes().first().flatMap { route -> dao.stops(route.id).first().map { it.toDomain() } }
     return json.encodeToString(BackupPayload(routeList, stopList))
   }
@@ -190,7 +203,7 @@ class RouteRepository(private val context: Context) {
     dao.clearAllRoutes()
     payload.routes.forEach { route ->
       val id = dao.insertRoute(
-        RouteEntity(id = route.id, name = route.name, date = route.date, active = route.active, locked = route.locked),
+        RouteEntity(id = route.id, name = route.name, date = route.date, active = route.active),
       )
       val stops = payload.stops.filter { it.routeId == route.id }.map { it.copy(routeId = id).toEntity() }
       dao.insertStops(stops)
@@ -199,13 +212,14 @@ class RouteRepository(private val context: Context) {
 
   suspend fun exportCsv(routeId: Long): String {
     val stops = dao.stops(routeId).first()
-    val header = "address,label,recipient,phone,notes,priority,windowStart,windowEnd,latitude,longitude,status,failureReason,failureNote,retryAt"
+    val header = "address,label,recipient,phone,notes,priority,windowStart,windowEnd,latitude,longitude,status,failureReason,failureNote,retryAt,source,trackingId"
     val lines = stops.map { stop ->
       listOf(
         stop.address, stop.label, stop.recipient, stop.phone, stop.notes,
         stop.priority.toString(), stop.windowStart, stop.windowEnd,
         stop.latitude?.toString().orEmpty(), stop.longitude?.toString().orEmpty(),
         stop.status.name, stop.failureReason?.name.orEmpty(), stop.failureNote, stop.retryAt,
+        parseSource(stop.source).key, stop.trackingId,
       ).joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" }
     }
     return (listOf(header) + lines).joinToString("\n")
@@ -214,12 +228,17 @@ class RouteRepository(private val context: Context) {
 
 private fun RouteEntity.toDomain() = RouteInfo(id, name, date, active, locked)
 
+private fun parseSource(value: String): StopSource =
+  StopSource.entries.firstOrNull { it.key.equals(value.trim(), ignoreCase = true) || it.name.equals(value.trim(), ignoreCase = true) }
+    ?: StopSource.MANUAL
+
 private fun StopEntity.toDomain() = Stop(
   id = id, routeId = routeId, address = address, label = label, recipient = recipient,
   phone = phone, notes = notes, priority = priority, windowStart = windowStart,
   windowEnd = windowEnd, latitude = latitude, longitude = longitude, orderIndex = orderIndex,
   pinned = pinned, status = status, failureReason = failureReason, failureNote = failureNote,
   retryAt = retryAt, trackingId = trackingId, estimatedCoordinates = estimatedCoordinates,
+  source = parseSource(source), rawText = rawText, archivedAt = archivedAt,
 )
 
 private fun Stop.toEntity() = StopEntity(
@@ -228,4 +247,5 @@ private fun Stop.toEntity() = StopEntity(
   windowEnd = windowEnd, latitude = latitude, longitude = longitude, orderIndex = orderIndex,
   pinned = pinned, status = status, failureReason = failureReason, failureNote = failureNote,
   retryAt = retryAt, trackingId = trackingId, estimatedCoordinates = estimatedCoordinates,
+  source = source.key, rawText = rawText, archivedAt = archivedAt,
 )

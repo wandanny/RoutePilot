@@ -11,12 +11,15 @@ import com.local.routepilot.data.AiSettings
 import com.local.routepilot.data.DeviceLocationProvider
 import com.local.routepilot.data.GeocodingService
 import com.local.routepilot.data.LucifClient
+import com.local.routepilot.data.MapsLinkResolver
 import com.local.routepilot.data.OsrmRoute
+import com.local.routepilot.data.ReverseGeocoder
 import com.local.routepilot.ui.map.NavigationViewModel
 import com.local.routepilot.data.RoutePlanner
 import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.notifications.DeliveryAlarmReceiver
 import com.local.routepilot.notifications.DeliveryNotifications
+import com.local.routepilot.notifications.PurgeWorker
 import com.local.routepilot.notifications.WindowWorker
 import com.local.routepilot.ui.main.MainScreenViewModel
 import com.local.routepilot.ui.scan.ScanViewModel
@@ -44,11 +47,13 @@ class RoutePilotApp : Application() {
           single { RouteRepository(androidContext()) }
           single { AiSettings(androidContext()) }
           single { LucifClient(get()) }
+          single { MapsLinkResolver() }
+          single { ReverseGeocoder(get()) }
           single { GeocodingService(get(), androidContext()) }
           single { RoutePlanner(get(), get()) }
           single { OsrmRoute() }
           single { DeviceLocationProvider(androidContext()) }
-          viewModel { MainScreenViewModel(get(), get(), get()) }
+          viewModel { MainScreenViewModel(get(), get(), get(), get(), get(), get()) }
           viewModel { ScanViewModel(get(), get(), get()) }
           viewModel { NavigationViewModel(get(), get()) }
         },
@@ -58,6 +63,11 @@ class RoutePilotApp : Application() {
       "delivery-window-check",
       ExistingPeriodicWorkPolicy.UPDATE,
       PeriodicWorkRequestBuilder<WindowWorker>(15, TimeUnit.MINUTES).build(),
+    )
+    WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+      "pii-purge",
+      ExistingPeriodicWorkPolicy.UPDATE,
+      PeriodicWorkRequestBuilder<PurgeWorker>(1, TimeUnit.DAYS).build(),
     )
   }
 }

@@ -15,6 +15,16 @@ enum class FailureReason(val label: String) {
 }
 
 @Serializable
+enum class StopSource(val key: String) {
+  SHARE("share"),
+  GEO("geo"),
+  SCAN("scan"),
+  CSV("csv"),
+  MANUAL("manual"),
+  LUCIF("lucif"),
+}
+
+@Serializable
 data class Stop(
   val id: Long = 0,
   val routeId: Long,
@@ -36,7 +46,33 @@ data class Stop(
   val retryAt: String = "",
   val trackingId: String = "",
   val estimatedCoordinates: Boolean = false,
+  val source: StopSource = StopSource.MANUAL,
+  val rawText: String = "",
+  val archivedAt: Long? = null,
 )
+
+@Serializable
+data class StopDraft(
+  val address: String = "",
+  val label: String = "",
+  val latitude: Double? = null,
+  val longitude: Double? = null,
+  val trackingId: String = "",
+  val source: StopSource = StopSource.MANUAL,
+  val rawText: String = "",
+  val failureReason: String = "",
+)
+
+sealed interface ShareParseResult {
+  data class Ready(val draft: StopDraft) : ShareParseResult
+  data class NeedsResolution(val url: String, val rawText: String) : ShareParseResult
+  data class Failed(val reason: String, val rawText: String) : ShareParseResult
+}
+
+sealed interface AddResult {
+  data class Added(val id: Long) : AddResult
+  data class Duplicate(val existing: Stop) : AddResult
+}
 
 @Serializable
 data class RouteInfo(

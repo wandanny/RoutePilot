@@ -78,6 +78,20 @@ A single-player, offline-first Android app that imports a daily stop list from C
 52. As a courier, I want routes longer than nine stops split into consecutive Maps routes so that Maps accepts all waypoints.
 53. As a courier, I want the privacy dialog to name lucif.ai, Nominatim and OSRM so that I know who receives my data.
 
+### v5 — external handoff and retention (approved, Android 2.1.0 / iOS 1.2.0)
+
+54. As a courier, I want to share a Google Maps link or `geo:` destination into the app so that a stop found elsewhere lands in my route without retyping.
+55. As a courier, I want `maps.app.goo.gl` short links resolved so that a normal Maps share works.
+56. As a courier, I want coordinates-only shares reverse-geocoded into a label that I can edit, so that I still know where the stop is offline.
+57. As a courier, I want unparseable share text shown with the reason and an editable form so that I can salvage odd formats myself.
+58. As a courier, I want an optional lucif fallback, behind my existing consent, that reads share text and may use current GPS but never returns coordinates, so that difficult shares are rescued without breaking the no-AI-coordinates rule.
+59. As a courier, I want every stop to carry its source and raw share text so that I can tell where it came from.
+60. As a courier, I want duplicate detection by exact tracking ID on every add path, including manual add, CSV import and the cloud path, so that the same parcel is never silently added twice.
+61. As a courier, I want an incoming share on a locked route appended to the end with no re-planning, and told that this happened, so that the lock stays meaningful.
+62. As a courier, I want customer PII cleared from archived stops after 7 days while address and coordinates are kept, so that a lost phone does not expose a month of customer data but old locations remain reusable.
+63. As a courier, I want existing archives left untouched until re-archived, so that upgrading does not surprise me by deleting old data.
+64. As a courier, I want the archive list to show a "Cleared" badge and a visible on-device privacy statement, so that the retention rule is understandable.
+
 ## Implementation Decisions
 
 - **Stack**: Kotlin, Jetpack Compose (Material 3), Room, Koin, Navigation-free screen state, kotlinx.serialization, WorkManager. Single `app` module.
@@ -99,6 +113,18 @@ A single-player, offline-first Android app that imports a daily stop list from C
 - **Maps handoff (v4)**: Google Maps URLs are opened directly with `travelmode=driving` and `dir_action=navigate`. Google Maps URLs do not optimise waypoints, so ordering happens in the app before handoff. Routes are split into chunks of at most nine stops. A confirmation sheet shows total distance, time and chunk count. Offline or failed optimisation falls back to the existing straight-line order.
 - **Privacy (v4)**: the one-time consent dialog lists lucif.ai (label AI), Nominatim (geocoding) and OSRM (route optimisation).
 - **UI redesign (v4)**: full redesign governed by `DESIGN.md` — professional_minimal mood, light warm base, coral accent, Outfit/Satoshi bundled fonts, single-column compact layout, bottom navigation, and designed empty/loading/error/offline states. The redesign-skill audit drives fixes; no framework change.
+- **External handoff (v5)**: a dedicated non-launcher exported Activity receives `ACTION_SEND` `text/plain` and `geo:` intents. A pure-Kotlin `domain/MapsLinkParser` accepts `maps.google.com/dir`, `?q=`, `maps.app.goo.gl`, plain `lat,lng` and `geo:`; AWB-only text and arbitrary prose are rejected. Short links are resolved with the existing OkHttp dependency; coordinates-only shares are reverse-geocoded through Nominatim and cached by coordinate. Every input requires a confirm sheet. The lucif fallback is last-resort only, consent-gated, receives raw text plus current GPS, and returns address text only — AI coordinates remain forbidden.
+- **Provenance (v5)**: stops carry `source` (share/geo/scan/csv/manual/lucif) and `rawText`. Both are editable in the Android confirm sheet and the iOS Add/Scan forms. CSV export includes source and tracking ID but not raw text. Backups carry the new fields; old backups restore with defaults.
+- **Retention (v5)**: stop-level `archivedAt` is stamped when its route is archived. A fixed 7-day purge, running on app start and daily via WorkManager (iOS: existing `.task` hook), clears recipient, label, phone, notes, failure note, retry time, window times and raw text from archived stops. Address, coordinates, tracking ID, status, order index and failure reason survive. Stops without a timestamp — all pre-existing archives — are untouched until re-archived. Backups are otherwise unchanged, so restoring an old file can reintroduce expired PII; this is accepted. Android DB moves 4 → 5 with an additive migration.
+
+## Version History
+
+| Version | Platform | Change |
+|---|---|---|
+| 2.1.0 / 3 | Android | Share/geo: receivers, Maps-link parsing, provenance fields, exact-tracking-ID dedupe on all paths, 7-day PII purge, privacy copy |
+| 1.2.0 / 10 | iOS | Field parity, 7-day PII purge with Cleared badge, matching privacy copy |
+| 2.0.0 / 2 | Android | Parity with iOS 1.1.0: enriched index, lock, four destinations |
+| 1.1.0 / 9 | iOS | Enriched index, lock, batches, reset fixes |
 
 ## Testing Decisions
 

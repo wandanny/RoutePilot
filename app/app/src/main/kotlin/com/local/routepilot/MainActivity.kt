@@ -2,6 +2,7 @@ package com.local.routepilot
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
@@ -36,21 +37,33 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.local.routepilot.data.RouteRepository
+import com.local.routepilot.domain.StopDraft
 import com.local.routepilot.ui.loading.LoadingScreen
 import com.local.routepilot.ui.main.MainScreen
 import com.local.routepilot.ui.main.MainScreenViewModel
 import com.local.routepilot.ui.theme.RoutePilotTheme
 import kotlinx.coroutines.delay
-import org.koin.androidx.compose.koinViewModel
+import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import org.koin.android.ext.android.inject
+import org.koin.androidx.viewmodel.ext.android.viewModel
 
 class MainActivity : ComponentActivity() {
   private val covered = mutableStateOf(false)
+  private val repository: RouteRepository by inject()
+  private val viewModel: MainScreenViewModel by viewModel()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    handleIncoming(intent)
+    lifecycleScope.launch {
+      runCatching { repository.purgeExpiredPII() }
+    }
     setContent {
-      val viewModel: MainScreenViewModel = koinViewModel()
       val ready by viewModel.ready.collectAsState(false)
       var minimumElapsed by remember { mutableStateOf(false) }
       var permissionsResolved by remember { mutableStateOf(false) }
@@ -148,6 +161,18 @@ class MainActivity : ComponentActivity() {
         )
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncoming(intent)
+  }
+
+  private fun handleIncoming(intent: Intent?) {
+    val raw = intent?.getStringExtra(EXTRA_INCOMING_DRAFT) ?: return
+    runCatching { Json.decodeFromString<StopDraft>(raw) }
+      .onSuccess { viewModel.prepareIncoming(it) }
   }
 
   override fun onPause() {

@@ -148,9 +148,9 @@ fun LabelScannerScreen(onClose: () -> Unit) {
       title = { Text("Send label to AI?") },
       text = {
         Text(
-          "AI scanning is now the default. The label image goes to lucif.ai; addresses may be sent to " +
-            "Nominatim for geocoding and OSRM for route optimisation. Your on-device result stays available " +
-            "if the call fails.",
+          "AI scanning is now the default. With your consent, label images and shared text may be sent to " +
+            "lucif.ai; addresses may be sent to Nominatim for geocoding and OSRM for route optimisation. " +
+            "Your on-device result stays available if the call fails.",
         )
       },
       confirmButton = { TextButton(onClick = { viewModel.confirmConsent() }) { Text("Send label") } },

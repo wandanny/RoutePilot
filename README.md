@@ -4,8 +4,8 @@ Offline-first courier route helper for a small delivery operation around Taiping
 
 | Platform | Location | Status |
 |---|---|---|
-| Android | `app/` | Native Kotlin/Compose app, v2.0.0 parity release, debug builds installed and tests passing |
-| iPhone | `ios/` | Native SwiftUI app, v1.1.0, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
+| Android | `app/` | Native Kotlin/Compose app, v2.1.0, debug build and tests passing |
+| iPhone | `ios/` | Native SwiftUI app, v1.2.0, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
 
 Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) and `ios/DESIGN.md` (iOS), with a preview at `ios/design-preview.html`.
 
@@ -17,15 +17,16 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 - Show an in-app map with numbered stops, a route line and recenter, plus a Google Maps handoff that splits long routes into batches of nine stops.
 - Record Done / Failed with reasons, exceptions and an archive; review a summary; reset a route after confirmation.
 - Support delivery windows with a notification 30 minutes before a window opens.
-- Back up and restore all data as a local JSON file. Data never leaves the device except for an explicitly enabled AI scan or an online geocode lookup.
+- Back up and restore all data as a local JSON file. Route data is stored on-device; label images, failed share text and reverse lookups may use network services when enabled. A fixed 7-day purge clears customer PII from archived stops while keeping the address and coordinates for reuse.
 
 ## Android
 
-- **v2.0.0 reaches parity with iOS v1.1.0**: the shared enriched offline address index, a per-route **Lock route order** pill, and the same four-destination layout (Route, Scan, Map, Archive) with a Failed filter chip.
+- **v2.1.0 adds share/geo: receivers**: share a Google Maps link or `geo:` destination into RoutePilot and confirm it as a stop. Short links are resolved online; coordinates-only shares get a reverse-geocoded label; unparseable text is shown for manual editing, with an optional lucif fallback when you have consented. Every stop carries a source badge and its raw share text.
+- **v2.0.0 reached parity with iOS v1.1.0**: the shared enriched offline address index, a per-route **Lock route order** pill, and the same four-destination layout (Route, Scan, Map, Archive) with a Failed filter chip.
 - Kotlin, Jetpack Compose (Material 3), Room, Koin, CameraX + ML Kit, WorkManager, single module.
 - Parcel labels are parsed from "Recipient Details / Penerima"; the barcode is used only as a duplicate tracking-ID key.
-- Geocoding tries the shared enriched offline index first, then Nominatim with an AI coordinate fallback that is flagged on the stop card; routing uses OSRM road durations plus a local open-path solver. While the route is locked, geocoding still runs but the saved stop order stays fixed until you unlock.
-- Includes CSV import/export (appended to the active route), drag/pin/manual reorder, Waze/Google Maps chooser with a batch sheet, mini-map stop previews, light/dark themes and an opening route-line loading animation.
+- Geocoding tries the shared enriched offline index first, then TomTom, Android's geocoder and Nominatim. No AI-estimated coordinates are used. Routing uses OSRM road durations plus a local open-path solver. While the route is locked, geocoding still runs but the saved stop order stays fixed until you unlock; an incoming share is appended without re-planning.
+- Includes CSV import/export (appended to the active route, with source and tracking-ID columns), drag/pin/manual reorder, Waze/Google Maps chooser with a batch sheet, mini-map stop previews, light/dark themes and an opening route-line loading animation. Duplicate detection by exact tracking ID now runs on every add path.
 - AI requests use your own lucif.ai key, stored encrypted on-device, behind a one-time consent sheet. The label image is cropped and downscaled before sending.
 
 Build (JDK 21, Android SDK platform 36):
@@ -37,7 +38,7 @@ cd app
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
-The v2.0.0 build will be published at the upcoming [v2.0-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.0-android/RoutePilot-v2.0.apk) as `RoutePilot-v2.0.apk`. It is debug-signed, so it can be sideloaded directly.
+The v2.1.0 build is published at the [v2.1-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.1-android/RoutePilot-v2.1.0.apk) as `RoutePilot-v2.1.0.apk`. It is debug-signed, so it can be sideloaded directly.
 
 Install on a connected device or emulator:
 
@@ -56,19 +57,19 @@ cd app
 
 SwiftUI, SwiftData, MapKit, iOS 17+, no third-party SDK. Built unsigned by `.github/workflows/ios-build.yml` on a macOS runner, then signed on your iPhone with AltStore and a free Apple ID. No paid Apple Developer Program, no Mac required locally.
 
-Key features in v1.1.0:
+Key features in v1.2.0:
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
 - AI-first scanning with automatic Apple Vision fallback, editable confirmation, and a "Read by AI" / "Read on device" badge.
-- **Local-first geocoding**: a bundled 8,754-entry enriched offline index for Taiping/Kamunting/Simpang (OSM addresses, Overture Places, MCMC/GeoNames postcodes and aliases) is tried first. Matches are conservative (house number + street, postcode when present); ambiguous addresses fall through to an online geocoder. The same index ships with Android v2.0.0.
+- **Local-first geocoding**: a bundled 8,754-entry enriched offline index for Taiping/Kamunting/Simpang (OSM addresses, Overture Places, MCMC/GeoNames postcodes and aliases) is tried first. Matches are conservative (house number + street, postcode when present); ambiguous addresses fall through to an online geocoder. The same index ships with Android v2.1.0.
 - Optional free TomTom key (Route options → Maps settings) for better Malaysia address coverage and road routing. Apple `CLGeocoder` and Nominatim remain fallbacks; OSRM and a straight-line polyline are used when routing is unavailable.
 - Every successful geocode is cached permanently on-device. The index checks for updates weekly, with a manual check and cache-clear control in Maps settings.
 - MapKit map with numbered markers, route polyline and a glass stats panel; batched Google Maps handoff with a visible batch tally.
 - Delivery windows in Add/Edit, 30-minute notifications, up/down reorder in the detail sheet, JSON backup/restore, custom app icon, route-line loading animation, full light/dark mode, Dynamic Type and VoiceOver.
 - Optional per-route **Lock route order** switch: while locked, geocoding still runs but the saved stop order stays fixed until you unlock; new stops append, and "Optimize now" asks before overriding. A **Locked** pill sits beside the Route title.
-- CSV export is intentionally out of scope on iOS.
+- v1.2.0 adds editable Tracking ID, Source and Raw text fields on Add/Scan, a 7-day PII purge for archived stops with a "Cleared" badge, and the same on-device/privacy wording as Android. CSV export remains intentionally out of scope on iOS.
 
-Download the latest published unsigned IPA from the [v1.0.7 release](https://github.com/wandanny/RoutePilot/releases/download/v1.0.7-ios/RoutePilot-v1.0.7.ipa); v1.1.0 is pending a release tag. In AltStore, use **Install from URL** with that link, or share the IPA from Files.
+Download the latest published unsigned IPA from the [v1.2.0-ios release](https://github.com/wandanny/RoutePilot/releases/download/v1.2.0-ios/RoutePilot-v1.2.0.ipa). In AltStore, use **Install from URL** with that link, or share the IPA from Files.
 
 Because the signing certificate is free, it expires after **7 days**. Keep AltServer running on the PC and use **Refresh All** in AltStore at least weekly, or the app will stop opening. See `ios/README.md` for full sideload instructions.
 
@@ -76,7 +77,7 @@ Because the signing certificate is free, it expires after **7 days**. Keep AltSe
 
 No Mac is needed locally. Push to GitHub; the workflow generates the Xcode project with XcodeGen, runs unit tests on an iOS simulator, builds an unsigned release app, packs the IPA and uploads it as the `RoutePilot-unsigned-ipa` artifact. CI is the only Swift compile check — the Windows development machine cannot build iOS code.
 
-Unit tests cover label parsing, CSV parsing, the route solver and area validation: 5 tests passing in the current release build.
+Unit tests cover label parsing, CSV parsing, the route solver, area validation and the 7-day retention cutoff. CI runs them on the macOS simulator.
 
 ## Repository layout
 

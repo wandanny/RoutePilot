@@ -1,4 +1,4 @@
-# RoutePilot iOS — Design System (v1.1.0)
+# RoutePilot iOS — Design System (v1.2.0, build 10)
 
 ## Design read
 
@@ -137,7 +137,7 @@ Google Maps allows at most nine waypoints per URL. Pending stops are split into 
 ### Scan flow
 1. Camera or photo-library entry, with a rounded white guide frame.
 2. Recognition runs AI-first. On missing key, failure or no connection, Apple Vision runs automatically.
-3. Confirm screen: editable Recipient, Address, Postcode and Phone; a source badge — "Read by AI" or "Read on device"; warnings; "Save stop", "Retake", "AI settings".
+3. Confirm screen: editable Recipient, Address, Postcode, Phone, Tracking ID, Source (`share`, `geo`, `scan`, `csv`, `manual`, `lucif`; defaults to `scan`) and Raw text; a source badge — "Read by AI" or "Read on device"; warnings; "Save stop", "Retake", "AI settings".
 4. First AI use shows a consent sheet naming lucif.ai, Nominatim and OSRM.
 5. Duplicate tracking IDs offer "Add anyway" / "Skip".
 
@@ -148,7 +148,10 @@ Editable recipient, address, postcode, phone, window start/end and notes. Reorde
 Full-screen map with numbered burnt-orange markers and a polyline in `#C2410C`. Glass stats panel at the bottom. Recalculate rebuilds the OSRM route; Recenter returns to the user's location.
 
 ### Archive tab
-List of archived routes with date and stop counts. Read-only.
+List of archived routes with date and stop counts. Read-only. When every stop on an archived route has an expired `archivedAt`, show a small success-coloured "Cleared" label on that route row.
+
+### Add stop form
+Editable Address, Label, Recipient, Phone, Window start/end, Tracking ID, Source (same six values as Scan, defaults to `manual`) and Raw text.
 
 ### Loading screen
 A route line draws itself between two pins over 800 ms. Both pins sit exactly at the path endpoints: lower-left `(24, 104)` and upper-right `(166, 22)` in the 190 × 120 animation frame. The loading screen stays up while location and notification permissions are requested and answered, with an 800 ms minimum; then it cross-fades into the Route tab. Wordmark "RoutePilot" and the tagline "Your route, sorted." sit below the mark. A denied permission never blocks entry — one short guidance message appears after launch. No infinite loops.
@@ -181,6 +184,8 @@ When the app enters the background, a branded cover replaces the last screen: ch
 | Unresolved address | "Address not found — tap to edit." |
 | Maps batches | "N batches of up to 9 stops." |
 | Reset confirm | "Pending N · Done N · Failed N. The route will be archived and a new empty route started." |
+| Privacy (consent, options, settings, summary) | "All route data stays on this device" / "Label images, failed share text and reverse lookups may use network services when enabled." |
+| Cleared archive | "Cleared" |
 
 Keep sentences short and literal. No exclamation marks, no "Oops", no emoji.
 
@@ -196,6 +201,8 @@ Keep sentences short and literal. No exclamation marks, no "Oops", no emoji.
 - **Reorder**: up/down buttons in the detail sheet only, so the list can scroll naturally.
 - **Maps handoff**: a visible Route button plus an options entry opens a batch sheet; batches of 9 are opened one at a time with a tally, using `travelmode=driving` and `dir_action=navigate`.
 - **Data**: local SwiftData only. JSON backup and restore via the options sheet. No account, no sync, no backend.
+- **Stop fields (v1.2.0)**: `trackingId`, `source` and `rawText` are editable on Add Stop and the scan confirm sheet. `source` is stored as one of the plain strings `share`, `geo`, `scan`, `csv`, `manual`, `lucif`. JSON backups carry all three fields; decoding older backups fills missing keys with empty strings / `manual`.
+- **Retention (v1.2.0)**: reset stamps `archivedAt` on each stop of the archived route. On launch, stops on inactive routes — and restored stops with no route — whose `archivedAt` is at least 7 days old have recipient, label, phone, notes, failure note, retry time, window start/end and raw text cleared. Address, coordinates, tracking ID, status, order index, failure reason, priority, id, `archivedAt` and `source` survive. Stops with no `archivedAt` are never purged, and the active route is never touched. The cutoff is a pure `RetentionPolicy.isExpired` predicate, unit tested without a model container. No network or geocoding behaviour changes.
 
 ---
 
@@ -246,3 +253,5 @@ Source artwork: `design-assets/icon-source.png` (the chosen parcel + route-pin m
 - [ ] Area restriction toggle defaults off and rejects far results when on.
 - [ ] Permissions are requested during loading and denial does not block entry.
 - [ ] Full device walkthrough completed by the owner.
+- [ ] v1.2.0: Add Stop and Scan expose tracking ID, source and raw text; backups round-trip the new fields and old backups still restore.
+- [ ] v1.2.0: a reset route stamps `archivedAt`; after 7 days its stops lose PII but keep address/coordinates/tracking/status, and the Archive row reads "Cleared".

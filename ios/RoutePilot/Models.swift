@@ -13,6 +13,24 @@ enum FailureReason: String, Codable, CaseIterable {
   case other = "Other"
 }
 
+enum StopSource {
+  static let options: [String] = ["share", "geo", "scan", "csv", "manual", "lucif"]
+  static let manual = "manual"
+  static let scan = "scan"
+  static let csv = "csv"
+}
+
+enum RetentionPolicy {
+  static let window: TimeInterval = 7 * 24 * 60 * 60
+  // Date arithmetic can round by a fraction of a millisecond; keep the 7-day boundary inclusive.
+  private static let boundaryTolerance: TimeInterval = 0.001
+
+  static func isExpired(_ archivedAt: Date?, now: Date = Date()) -> Bool {
+    guard let archivedAt else { return false }
+    return now.timeIntervalSince(archivedAt) >= window - boundaryTolerance
+  }
+}
+
 @Model
 final class RouteRecord {
   var id: String
@@ -54,6 +72,9 @@ final class StopRecord {
   var retryAt: String
   var trackingId: String
   var estimatedCoordinates: Bool
+  var archivedAt: Date? = nil
+  var source: String = "manual"
+  var rawText: String = ""
 
   init(
     id: String = UUID().uuidString,
@@ -75,7 +96,10 @@ final class StopRecord {
     failureNote: String = "",
     retryAt: String = "",
     trackingId: String = "",
-    estimatedCoordinates: Bool = false
+    estimatedCoordinates: Bool = false,
+    archivedAt: Date? = nil,
+    source: String = StopSource.manual,
+    rawText: String = ""
   ) {
     self.id = id
     self.route = route
@@ -97,6 +121,9 @@ final class StopRecord {
     self.retryAt = retryAt
     self.trackingId = trackingId
     self.estimatedCoordinates = estimatedCoordinates
+    self.archivedAt = archivedAt
+    self.source = source
+    self.rawText = rawText
   }
 }
 
@@ -141,22 +168,106 @@ struct RouteDTO: Codable {
 
 struct StopDTO: Codable {
   var id: String = ""
-  var address: String
-  var label: String
-  var recipient: String
-  var phone: String
-  var notes: String
-  var priority: Int
-  var windowStart: String
-  var windowEnd: String
+  var address: String = ""
+  var label: String = ""
+  var recipient: String = ""
+  var phone: String = ""
+  var notes: String = ""
+  var priority: Int = 0
+  var windowStart: String = ""
+  var windowEnd: String = ""
   var latitude: Double?
   var longitude: Double?
-  var orderIndex: Int
-  var pinned: Bool
-  var status: StopStatus
+  var orderIndex: Int = 0
+  var pinned: Bool = false
+  var status: StopStatus = .pending
   var failureReason: FailureReason?
-  var failureNote: String
-  var retryAt: String
-  var trackingId: String
-  var estimatedCoordinates: Bool
+  var failureNote: String = ""
+  var retryAt: String = ""
+  var trackingId: String = ""
+  var estimatedCoordinates: Bool = false
+  var archivedAt: Date?
+  var source: String = StopSource.manual
+  var rawText: String = ""
+
+  enum CodingKeys: String, CodingKey {
+    case id, address, label, recipient, phone, notes, priority
+    case windowStart, windowEnd, latitude, longitude, orderIndex, pinned
+    case status, failureReason, failureNote, retryAt, trackingId, estimatedCoordinates
+    case archivedAt, source, rawText
+  }
+
+  init(
+    id: String = "",
+    address: String = "",
+    label: String = "",
+    recipient: String = "",
+    phone: String = "",
+    notes: String = "",
+    priority: Int = 0,
+    windowStart: String = "",
+    windowEnd: String = "",
+    latitude: Double? = nil,
+    longitude: Double? = nil,
+    orderIndex: Int = 0,
+    pinned: Bool = false,
+    status: StopStatus = .pending,
+    failureReason: FailureReason? = nil,
+    failureNote: String = "",
+    retryAt: String = "",
+    trackingId: String = "",
+    estimatedCoordinates: Bool = false,
+    archivedAt: Date? = nil,
+    source: String = StopSource.manual,
+    rawText: String = ""
+  ) {
+    self.id = id
+    self.address = address
+    self.label = label
+    self.recipient = recipient
+    self.phone = phone
+    self.notes = notes
+    self.priority = priority
+    self.windowStart = windowStart
+    self.windowEnd = windowEnd
+    self.latitude = latitude
+    self.longitude = longitude
+    self.orderIndex = orderIndex
+    self.pinned = pinned
+    self.status = status
+    self.failureReason = failureReason
+    self.failureNote = failureNote
+    self.retryAt = retryAt
+    self.trackingId = trackingId
+    self.estimatedCoordinates = estimatedCoordinates
+    self.archivedAt = archivedAt
+    self.source = source
+    self.rawText = rawText
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = container.decodeIfPresent(String.self, forKey: .id) ?? ""
+    address = container.decodeIfPresent(String.self, forKey: .address) ?? ""
+    label = container.decodeIfPresent(String.self, forKey: .label) ?? ""
+    recipient = container.decodeIfPresent(String.self, forKey: .recipient) ?? ""
+    phone = container.decodeIfPresent(String.self, forKey: .phone) ?? ""
+    notes = container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+    priority = container.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+    windowStart = container.decodeIfPresent(String.self, forKey: .windowStart) ?? ""
+    windowEnd = container.decodeIfPresent(String.self, forKey: .windowEnd) ?? ""
+    latitude = container.decodeIfPresent(Double.self, forKey: .latitude)
+    longitude = container.decodeIfPresent(Double.self, forKey: .longitude)
+    orderIndex = container.decodeIfPresent(Int.self, forKey: .orderIndex) ?? 0
+    pinned = container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    status = container.decodeIfPresent(StopStatus.self, forKey: .status) ?? .pending
+    failureReason = container.decodeIfPresent(FailureReason.self, forKey: .failureReason)
+    failureNote = container.decodeIfPresent(String.self, forKey: .failureNote) ?? ""
+    retryAt = container.decodeIfPresent(String.self, forKey: .retryAt) ?? ""
+    trackingId = container.decodeIfPresent(String.self, forKey: .trackingId) ?? ""
+    estimatedCoordinates = container.decodeIfPresent(Bool.self, forKey: .estimatedCoordinates) ?? false
+    archivedAt = container.decodeIfPresent(Date.self, forKey: .archivedAt)
+    source = container.decodeIfPresent(String.self, forKey: .source) ?? StopSource.manual
+    rawText = container.decodeIfPresent(String.self, forKey: .rawText) ?? ""
+  }
 }
