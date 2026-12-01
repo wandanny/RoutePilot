@@ -247,27 +247,27 @@ struct StopDTO: Codable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    id = container.decodeIfPresent(String.self, forKey: .id) ?? ""
-    address = container.decodeIfPresent(String.self, forKey: .address) ?? ""
-    label = container.decodeIfPresent(String.self, forKey: .label) ?? ""
-    recipient = container.decodeIfPresent(String.self, forKey: .recipient) ?? ""
-    phone = container.decodeIfPresent(String.self, forKey: .phone) ?? ""
-    notes = container.decodeIfPresent(String.self, forKey: .notes) ?? ""
-    priority = container.decodeIfPresent(Int.self, forKey: .priority) ?? 0
-    windowStart = container.decodeIfPresent(String.self, forKey: .windowStart) ?? ""
-    windowEnd = container.decodeIfPresent(String.self, forKey: .windowEnd) ?? ""
-    latitude = container.decodeIfPresent(Double.self, forKey: .latitude)
-    longitude = container.decodeIfPresent(Double.self, forKey: .longitude)
-    orderIndex = container.decodeIfPresent(Int.self, forKey: .orderIndex) ?? 0
-    pinned = container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
-    status = container.decodeIfPresent(StopStatus.self, forKey: .status) ?? .pending
-    failureReason = container.decodeIfPresent(FailureReason.self, forKey: .failureReason)
-    failureNote = container.decodeIfPresent(String.self, forKey: .failureNote) ?? ""
-    retryAt = container.decodeIfPresent(String.self, forKey: .retryAt) ?? ""
-    trackingId = container.decodeIfPresent(String.self, forKey: .trackingId) ?? ""
-    estimatedCoordinates = container.decodeIfPresent(Bool.self, forKey: .estimatedCoordinates) ?? false
-    archivedAt = container.decodeIfPresent(Date.self, forKey: .archivedAt)
-    source = container.decodeIfPresent(String.self, forKey: .source) ?? StopSource.manual
-    rawText = container.decodeIfPresent(String.self, forKey: .rawText) ?? ""
+    id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+    address = try container.decodeIfPresent(String.self, forKey: .address) ?? ""
+    label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+    recipient = try container.decodeIfPresent(String.self, forKey: .recipient) ?? ""
+    phone = try container.decodeIfPresent(String.self, forKey: .phone) ?? ""
+    notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+    priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+    windowStart = try container.decodeIfPresent(String.self, forKey: .windowStart) ?? ""
+    windowEnd = try container.decodeIfPresent(String.self, forKey: .windowEnd) ?? ""
+    latitude = try container.decodeIfPresent(Double.self, forKey: .latitude)
+    longitude = try container.decodeIfPresent(Double.self, forKey: .longitude)
+    orderIndex = try container.decodeIfPresent(Int.self, forKey: .orderIndex) ?? 0
+    pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    status = try container.decodeIfPresent(StopStatus.self, forKey: .status) ?? .pending
+    failureReason = try container.decodeIfPresent(FailureReason.self, forKey: .failureReason)
+    failureNote = try container.decodeIfPresent(String.self, forKey: .failureNote) ?? ""
+    retryAt = try container.decodeIfPresent(String.self, forKey: .retryAt) ?? ""
+    trackingId = try container.decodeIfPresent(String.self, forKey: .trackingId) ?? ""
+    estimatedCoordinates = try container.decodeIfPresent(Bool.self, forKey: .estimatedCoordinates) ?? false
+    archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
+    source = try container.decodeIfPresent(String.self, forKey: .source) ?? StopSource.manual
+    rawText = try container.decodeIfPresent(String.self, forKey: .rawText) ?? ""
   }
 }
