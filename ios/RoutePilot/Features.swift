@@ -210,9 +210,27 @@ struct ContentView: View {
       ready = true
 #if DEBUG
       // Test seam: XCUITest cannot reliably open a custom URL from the runner app.
+      // Set the confirm state synchronously; URL parsing is covered by unit tests.
       if let raw = ProcessInfo.processInfo.environment["RP_TEST_DRAFT_URL"],
-         let url = URL(string: raw) {
-        handleIncomingURL(url)
+         let url = URL(string: raw),
+         let draft = DraftHandoff.draft(from: url) {
+        let values = StopFormValues(
+          address: draft.address,
+          label: draft.label,
+          trackingId: draft.trackingId,
+          source: draft.source.isEmpty ? StopSource.share : draft.source,
+          rawText: draft.rawText
+        )
+        incomingDraft = IncomingDraft(
+          values: values,
+          failureReason: draft.failureReason.isEmpty ? "" : "This link could not be read: \(draft.failureReason)",
+          sourceBadge: values.source
+        )
+        if let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+          duplicateExisting = existing
+          duplicateValues = values
+        }
+        showShareAdd = true
       }
 #endif
       Task { _ = await LocalAddressIndex.shared.refreshIfNeeded(force: false) }
