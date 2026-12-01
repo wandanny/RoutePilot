@@ -649,6 +649,7 @@ struct ContentView: View {
       rawText: values.rawText
     )
     context.insert(stop)
+    try? context.save()
     NotificationScheduler.schedule(
       label: values.label.isEmpty ? fullAddress : values.label,
       windowStart: values.windowStart,
