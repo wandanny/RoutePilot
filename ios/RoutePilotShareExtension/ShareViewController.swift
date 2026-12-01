@@ -68,9 +68,9 @@ final class ShareViewController: UIViewController {
       return draft
     case .failed(let reason, let rawText):
       return StopDraft(
+        source: source,
         rawText: DraftHandoff.capped(rawText),
-        failureReason: reason,
-        source: source
+        failureReason: reason
       )
     case .needsResolution(let shortURL, let originalRawText):
       if let resolvedURL = await ShortLinkResolve.resolve(shortURL) {
@@ -80,9 +80,9 @@ final class ShareViewController: UIViewController {
           return draft
         case .failed(let reason, _):
           return StopDraft(
+            source: source,
             rawText: DraftHandoff.capped(originalRawText),
             failureReason: reason,
-            source: source,
             shortURL: DraftHandoff.capped(shortURL)
           )
         case .needsResolution:
@@ -91,9 +91,9 @@ final class ShareViewController: UIViewController {
       }
       // Offline: hand back the original URL so the host app can retry when online.
       return StopDraft(
+        source: source,
         rawText: DraftHandoff.capped(originalRawText),
         failureReason: "Short link could not be resolved",
-        source: source,
         shortURL: DraftHandoff.capped(shortURL)
       )
     }
