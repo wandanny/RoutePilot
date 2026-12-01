@@ -1,9 +1,6 @@
 import UIKit
 
-final class ShareViewController: UIViewController, NSExtensionRequestHandling {
-  // The share UI is processed in viewDidAppear so the handoff sheet is visible.
-  func beginRequest(with context: NSExtensionContext) {}
-
+final class ShareViewController: UIViewController {
   private let textType = "public.plain-text"
   private let urlType = "public.url"
   private var processed = false
