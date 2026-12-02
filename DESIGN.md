@@ -90,6 +90,7 @@ Only one accent hue is used. The darker coral is for text and small icons where 
 - Archive entries whose PII has been purged carry a small "Cleared" label; the address and map pin remain visible, so the list still looks like a route history rather than an emptied one.
 - The privacy statement sits under the counts in Route options, in the same small secondary text as the existing "stored on this device" copy.
 - The iPhone share extension uses the system share sheet only; it hands a draft to the same Add sheet, so there is no second visual language to maintain. Duplicate warnings use the native alert with Open existing / Add anyway / Skip.
+- The Reading order control is a two-option segmented row in the Android AI settings dialog and a Picker in the iOS AI settings form. Neither platform changes the scan confirm sheet layout except for an explicit "Improve with AI" secondary button above Save.
 
 ## Agent Prompt Guide
 - Use Material 3 components with the tokens above.

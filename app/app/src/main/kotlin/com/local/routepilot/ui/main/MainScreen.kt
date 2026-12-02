@@ -64,6 +64,7 @@ import com.local.routepilot.data.LocalAddressIndex
 import com.local.routepilot.data.TomTomClient
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteInfo
+import com.local.routepilot.domain.ScanReadingOrder
 import com.local.routepilot.domain.Stop
 import com.local.routepilot.domain.StopDraft
 import com.local.routepilot.domain.StopSource
@@ -943,6 +944,7 @@ private fun MapsSettingsPanel(context: Context, onClearGeocodeCache: () -> Unit)
 private fun AiSettingsDialog(context: Context, onDismiss: () -> Unit) {
   val settings = remember(context) { AiSettings(context) }
   var key by remember { mutableStateOf(settings.apiKey()) }
+  var readingMode by remember { mutableStateOf(settings.readingMode()) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("AI settings") },
@@ -956,6 +958,19 @@ private fun AiSettingsDialog(context: Context, onDismiss: () -> Unit) {
           visualTransformation = PasswordVisualTransformation(),
           modifier = Modifier.fillMaxWidth(),
         )
+        Text("Reading order", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(
+            selected = readingMode == ScanReadingOrder.ON_DEVICE,
+            onClick = { readingMode = ScanReadingOrder.ON_DEVICE },
+            label = { Text("On-device") },
+          )
+          FilterChip(
+            selected = readingMode == ScanReadingOrder.AI,
+            onClick = { readingMode = ScanReadingOrder.AI },
+            label = { Text("AI") },
+          )
+        }
         Text(
           "Stored encrypted on this device. With consent, label images and shared text may be sent to " +
             "lucif for reading. Leave blank to use on-device reading only.",
@@ -965,7 +980,11 @@ private fun AiSettingsDialog(context: Context, onDismiss: () -> Unit) {
       }
     },
     confirmButton = {
-      TextButton(onClick = { settings.saveApiKey(key); onDismiss() }) { Text("Save") }
+      TextButton(onClick = {
+        settings.saveApiKey(key)
+        settings.saveReadingMode(readingMode)
+        onDismiss()
+      }) { Text("Save") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )

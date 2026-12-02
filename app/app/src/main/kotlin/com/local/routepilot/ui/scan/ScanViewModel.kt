@@ -12,10 +12,12 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.local.routepilot.data.AiSettings
+import com.local.routepilot.data.CloudFields
 import com.local.routepilot.data.ImagePreparer
 import com.local.routepilot.data.LabelParser
 import com.local.routepilot.data.LucifClient
 import com.local.routepilot.data.RouteRepository
+import com.local.routepilot.domain.ScanReadingOrder
 import com.local.routepilot.domain.Stop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,25 +78,13 @@ class ScanViewModel(
     if (canUseCloud && !settings.hasConsent()) {
       _uiState.value = _uiState.value.copy(showConsent = true)
     }
+    val cloudFirst = ScanReadingOrder.useCloudFirst(settings.readingMode())
     viewModelScope.launch {
       _uiState.value = _uiState.value.copy(busy = true)
-      if (canUseCloud && settings.hasConsent()) {
-        val cloudResult = withContext(Dispatchers.IO) {
-          runCatching { cloud.extract(ImagePreparer.prepare(bitmap, null)) }
-        }
-        if (cloudResult.isSuccess) {
-          val fields = cloudResult.getOrThrow()
-          _sourceLabel.value = "Read by AI"
-          _uiState.value = ScanUiState(
-            phase = ScanPhase.CONFIRM,
-            name = fields.name.orEmpty(),
-            address = fields.address.orEmpty(),
-            postcode = fields.postcode.orEmpty(),
-            sessionCount = _uiState.value.sessionCount,
-            cloudCount = _uiState.value.cloudCount + 1,
-            keyConfigured = true,
-            message = "Scanned with AI",
-          )
+      if (cloudFirst && canUseCloud && settings.hasConsent()) {
+        val fields = readCloud(bitmap)
+        if (fields != null) {
+          applyCloud(fields)
           return@launch
         }
       }
@@ -120,6 +110,16 @@ class ScanViewModel(
           )
         }
       }
+      val usable = result.getOrNull()?.parsed?.let {
+        it.name.isNotBlank() || it.address.isNotBlank()
+      } == true
+      if (!cloudFirst && !usable && canUseCloud && settings.hasConsent()) {
+        val fields = readCloud(bitmap)
+        if (fields != null) {
+          applyCloud(fields)
+          return@launch
+        }
+      }
       textBounds = result.getOrNull()?.bounds
       result.onSuccess { outcome ->
         _sourceLabel.value = "Read on device"
@@ -131,7 +131,8 @@ class ScanViewModel(
           phone = outcome.parsed.phone,
           trackingId = outcome.trackingId,
           rawText = outcome.parsed.rawText,
-          warnings = outcome.parsed.warnings + if (canUseCloud) listOf("AI unavailable — used on-device OCR") else emptyList(),
+          warnings = outcome.parsed.warnings +
+            if (cloudFirst && canUseCloud) listOf("AI unavailable — used on-device OCR") else emptyList(),
           duplicate = outcome.duplicate,
           sessionCount = _uiState.value.sessionCount,
           cloudBusy = false,
@@ -148,6 +149,24 @@ class ScanViewModel(
         )
       }
     }
+  }
+
+  private suspend fun readCloud(bitmap: Bitmap): CloudFields? = withContext(Dispatchers.IO) {
+    runCatching { cloud.extract(ImagePreparer.prepare(bitmap, null)) }.getOrNull()
+  }
+
+  private fun applyCloud(fields: CloudFields) {
+    _sourceLabel.value = "Read by AI"
+    _uiState.value = ScanUiState(
+      phase = ScanPhase.CONFIRM,
+      name = fields.name.orEmpty(),
+      address = fields.address.orEmpty(),
+      postcode = fields.postcode.orEmpty(),
+      sessionCount = _uiState.value.sessionCount,
+      cloudCount = _uiState.value.cloudCount + 1,
+      keyConfigured = true,
+      message = "Scanned with AI",
+    )
   }
 
   fun processLibraryImage(context: Context, uri: Uri) {

@@ -1376,6 +1376,7 @@ struct ScanView: View {
               Text(warnings.joined(separator: "; "))
                 .font(.system(size: 14)).foregroundStyle(RP.error(scheme))
             }
+            SecondaryButton(title: "Improve with AI") { improveWithAI() }
             PrimaryButton(title: "Save stop", systemImage: "checkmark") { save() }
             SecondaryButton(title: "Retake") { self.image = nil }
           } else {
@@ -1398,11 +1399,12 @@ struct ScanView: View {
       }
       .navigationTitle("Scan label")
       .toolbar { Button("Close") { dismiss() } }
-      .sheet(isPresented: $showPicker) {
+      .sheet(isPresented: $showPicker, onDismiss: { showPicker = false }) {
         ImagePicker(sourceType: source) { picked in
           image = picked
           Task { await read(picked) }
         }
+        .id(source)
       }
       .sheet(isPresented: $showSettings) { AiSettingsView() }
     }
@@ -1420,16 +1422,48 @@ struct ScanView: View {
 
   private func read(_ image: UIImage) async {
     busy = true
-    if let result = try? await LucifClient.fields(from: image) {
+    let cloudFirst = ReadingOrder.useCloudFirst(ReadingOrder.mode)
+    let canUseCloud = !KeychainStore.read(key: "lucif_api_key").isEmpty && CloudConsent.granted
+    if cloudFirst && canUseCloud,
+       let result = try? await LucifClient.fields(from: image) {
       apply(result)
       sourceLabel = "Read by AI"
-    } else {
-      let result = await DeviceOCR.fields(from: image)
-      apply(result)
-      sourceLabel = "Read on device"
-      if result.warnings.isEmpty { warnings = ["Read on device — check the details"] }
+      busy = false
+      return
     }
+    let onDevice = await DeviceOCR.fields(from: image)
+    let usable = !onDevice.name.isEmpty || !onDevice.address.isEmpty
+    if !cloudFirst && !usable && canUseCloud,
+       let result = try? await LucifClient.fields(from: image) {
+      apply(result)
+      sourceLabel = "Read by AI"
+      busy = false
+      return
+    }
+    apply(onDevice)
+    sourceLabel = "Read on device"
+    if onDevice.warnings.isEmpty { warnings = ["Read on device — check the details"] }
     busy = false
+  }
+
+  private func improveWithAI() {
+    guard let image else { return }
+    guard !KeychainStore.read(key: "lucif_api_key").isEmpty, CloudConsent.granted else {
+      onConsent()
+      showSettings = true
+      return
+    }
+    busy = true
+    Task {
+      defer { busy = false }
+      if let result = try? await LucifClient.fields(from: image) {
+        apply(result)
+        sourceLabel = "Read by AI"
+        onMessage("Improved with AI")
+      } else {
+        onMessage("AI could not read the label — kept current details")
+      }
+    }
   }
 
   private func apply(_ result: LabelParser.Result) {
@@ -1465,15 +1499,21 @@ struct AiSettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
   @State private var key = ""
+  @State private var mode = ReadingOrder.mode
   var body: some View {
     NavigationStack {
       Form {
         SecureField("lucif.ai API key", text: $key)
+        Picker("Reading order", selection: $mode) {
+          Text("On-device first").tag(ReadingOrder.onDevice)
+          Text("AI first").tag(ReadingOrder.ai)
+        }
         Text("Stored in the iOS Keychain. Sending a label uses lucif.ai; addresses may use Nominatim and OSRM.")
           .font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
         PrivacyNotice()
         Button("Save") {
           KeychainStore.save(key, key: "lucif_api_key")
+          ReadingOrder.save(mode)
           CloudConsent.grant()
           dismiss()
         }
@@ -1482,7 +1522,10 @@ struct AiSettingsView: View {
       .background(RP.canvas(scheme))
       .navigationTitle("AI settings")
       .toolbar { Button("Cancel") { dismiss() } }
-      .onAppear { key = KeychainStore.read(key: "lucif_api_key") }
+      .onAppear {
+        key = KeychainStore.read(key: "lucif_api_key")
+        mode = ReadingOrder.mode
+      }
     }
   }
 }

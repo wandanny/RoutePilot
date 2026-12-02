@@ -47,20 +47,20 @@ targets:
         Debug:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios.ShareExtension
-          MARKETING_VERSION: "2.1.0"
-          CURRENT_PROJECT_VERSION: 11
+          MARKETING_VERSION: "2.2.0"
+          CURRENT_PROJECT_VERSION: 12
         Release:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios.ShareExtension
-          MARKETING_VERSION: "2.1.0"
-          CURRENT_PROJECT_VERSION: 11
+          MARKETING_VERSION: "2.2.0"
+          CURRENT_PROJECT_VERSION: 12
     info:
       path: RoutePilotShareExtension/Info.plist
       properties:
         CFBundleDisplayName: Share to RoutePilot
         CFBundleName: RoutePilotShareExtension
-        CFBundleShortVersionString: "2.1.0"
-        CFBundleVersion: "11"
+        CFBundleShortVersionString: "2.2.0"
+        CFBundleVersion: "12"
         NSExtension:
           NSExtensionAttributes:
             NSExtensionActivationRule:
@@ -87,22 +87,22 @@ targets:
         Debug:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios
-          MARKETING_VERSION: "2.1.0"
-          CURRENT_PROJECT_VERSION: 11
+          MARKETING_VERSION: "2.2.0"
+          CURRENT_PROJECT_VERSION: 12
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         Release:
           CODE_SIGNING_ALLOWED: NO
           PRODUCT_BUNDLE_IDENTIFIER: com.local.routepilot.ios
-          MARKETING_VERSION: "2.1.0"
-          CURRENT_PROJECT_VERSION: 11
+          MARKETING_VERSION: "2.2.0"
+          CURRENT_PROJECT_VERSION: 12
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: RoutePilot/Info.plist
       properties:
         CFBundleDisplayName: RoutePilot
         CFBundleName: RoutePilot
-        CFBundleShortVersionString: "2.1.0"
-        CFBundleVersion: "11"
+        CFBundleShortVersionString: "2.2.0"
+        CFBundleVersion: "12"
         CFBundleURLTypes:
           - CFBundleURLName: com.local.routepilot.ios.draft
             CFBundleURLSchemes:

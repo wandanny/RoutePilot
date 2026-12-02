@@ -25,6 +25,24 @@ enum CloudConsent {
   }
 }
 
+enum ReadingOrder {
+  static let onDevice = "on_device"
+  static let ai = "ai"
+  private static let key = "routepilot.reading_mode"
+
+  static var mode: String {
+    return UserDefaults.standard.string(forKey: key) ?? onDevice
+  }
+
+  static func save(_ mode: String) {
+    UserDefaults.standard.set(mode, forKey: key)
+  }
+
+  static func useCloudFirst(_ mode: String) -> Bool {
+    return mode == ai
+  }
+}
+
 enum KeychainStore {
   static func save(_ value: String, key: String) {
     guard let data = value.data(using: .utf8) else { return }

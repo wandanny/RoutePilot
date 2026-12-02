@@ -99,6 +99,14 @@ A single-player, offline-first Android app that imports a daily stop list from C
 67. As a courier, I want duplicate tracking IDs detected on Add, Scan, CSV import and shared stops, with Open existing / Add anyway / Skip, so that the iPhone app no longer silently adds the same parcel twice.
 68. As a courier, I want both apps to report version 2.1.0 so that the release set is unambiguous.
 
+### v7 — reading-order setting and photo-library fix (approved, 2.2.0 both)
+
+69. As a courier, I want to choose whether label reading starts on-device or with AI, so that I can trade speed and privacy against accuracy on a bad label.
+70. As a courier, I want each platform to ship with the default that suits its recogniser — on-device on iOS, AI on Android — while both offer the same two choices.
+71. As a courier, I want the other reader tried automatically only when the first fails or finds nothing, never just because it reported warnings.
+72. As a courier, I want an explicit "Improve with AI" action so a weak result can be rescued without a surprise network call.
+73. As a courier, I want "Choose from photo library" to open the library on the first tap after using the camera.
+
 ## Implementation Decisions
 
 - **Stack**: Kotlin, Jetpack Compose (Material 3), Room, Koin, Navigation-free screen state, kotlinx.serialization, WorkManager. Single `app` module.
@@ -124,11 +132,14 @@ A single-player, offline-first Android app that imports a daily stop list from C
 - **Provenance (v5)**: stops carry `source` (share/geo/scan/csv/manual/lucif) and `rawText`. Both are editable in the Android confirm sheet and the iOS Add/Scan forms. CSV export includes source and tracking ID but not raw text. Backups carry the new fields; old backups restore with defaults.
 - **Retention (v5)**: stop-level `archivedAt` is stamped when its route is archived. A fixed 7-day purge, running on app start and daily via WorkManager (iOS: existing `.task` hook), clears recipient, label, phone, notes, failure note, retry time, window times and raw text from archived stops. Address, coordinates, tracking ID, status, order index and failure reason survive. Stops without a timestamp — all pre-existing archives — are untouched until re-archived. Backups are otherwise unchanged, so restoring an old file can reintroduce expired PII; this is accepted. Android DB moves 4 → 5 with an additive migration.
 - **iOS parity (v6)**: a native Share Extension accepts text and URLs, parses the same Maps shapes in pure Swift shared by both targets, resolves short links with URLSession, and hands a draft to the host app via `routepilot://draft` — no App Group entitlement, so free-certificate AltStore signing stays viable. The host app reverse-geocodes coordinates via CLGeocoder and prefills the existing Add sheet; lucif remains host-side behind the existing consent. Duplicate detection is one exact, non-blank tracking-ID helper used by Add, Scan, CSV and Share; CSV skips duplicate rows and reports the count. The share extension version matches the host at 2.1.0 / build 11.
+- **Reading order (v7)**: AI settings on both platforms carry `on_device` / `ai`, stored in EncryptedSharedPreferences (Android) and UserDefaults (iOS). Defaults are platform-specific: AI on Android (ML Kit is weaker on creased labels), on-device on iOS. The other reader is tried only on failure or when both name and address are blank; warnings never trigger an automatic cloud call. The source badge reflects the reader that actually ran. iOS adds an explicit Improve with AI button; Android keeps its existing one. The photo-library sheet resets on dismiss and rebuilds its picker per source, so the first library tap opens the library. Simulator UI tests remain local-only; CI stays on the unit-test target.
 
 ## Version History
 
 | Version | Platform | Change |
 |---|---|---|
+| 2.2.0 / 4 | Android | Reading-order setting (AI default), Improve with AI retained, pure helper tests |
+| 2.2.0 / 12 | iOS | Reading-order setting (on-device default), Improve button, photo-library picker fix, version alignment |
 | 2.1.0 / 11 | iOS | Share Extension, Maps-link parsing, exact-tracking-ID dedupe on all paths, version alignment with Android |
 | 2.1.0 / 3 | Android | Share/geo: receivers, Maps-link parsing, provenance fields, exact-tracking-ID dedupe on all paths, 7-day PII purge, privacy copy |
 | 1.2.0 / 10 | iOS | Field parity, 7-day PII purge with Cleared badge, matching privacy copy |

@@ -30,6 +30,12 @@ class AiSettings(context: Context) {
     prefs.edit().putBoolean(KEY_CONSENT, true).apply()
   }
 
+  fun readingMode(): String = prefs.getString(KEY_READING_MODE, "ai").orEmpty()
+
+  fun saveReadingMode(value: String) {
+    prefs.edit().putString(KEY_READING_MODE, value.trim()).apply()
+  }
+
   fun tomtomApiKey(): String = prefs.getString(KEY_TOMTOM_API, "").orEmpty()
 
   fun saveTomtomApiKey(value: String) {
@@ -63,6 +69,7 @@ class AiSettings(context: Context) {
   private companion object {
     const val KEY_API = "lucif_api_key"
     const val KEY_CONSENT = "cloud_consent"
+    const val KEY_READING_MODE = "reading_mode"
     const val KEY_TOMTOM_API = "tomtom_api_key"
     const val KEY_RESTRICT_AREA = "restrict_area"
     const val KEY_INDEX_VERSION = "index_version"

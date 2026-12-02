@@ -31,6 +31,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.local.routepilot.data.AiSettings
+import com.local.routepilot.domain.ScanReadingOrder
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -184,7 +187,10 @@ fun LabelScannerScreen(onClose: () -> Unit) {
 
 @Composable
 private fun AiSettingsDialog(configured: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+  val context = LocalContext.current
+  val settings = remember(context) { AiSettings(context) }
   var key by remember { mutableStateOf("") }
+  var readingMode by remember { mutableStateOf(settings.readingMode()) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("AI settings") },
@@ -201,9 +207,27 @@ private fun AiSettingsDialog(configured: Boolean, onDismiss: () -> Unit, onSave:
           visualTransformation = PasswordVisualTransformation(),
           modifier = Modifier.fillMaxWidth(),
         )
+        Text("Reading order", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(
+            selected = readingMode == ScanReadingOrder.ON_DEVICE,
+            onClick = { readingMode = ScanReadingOrder.ON_DEVICE },
+            label = { Text("On-device") },
+          )
+          FilterChip(
+            selected = readingMode == ScanReadingOrder.AI,
+            onClick = { readingMode = ScanReadingOrder.AI },
+            label = { Text("AI") },
+          )
+        }
       }
     },
-    confirmButton = { TextButton(onClick = { onSave(key) }) { Text("Save") } },
+    confirmButton = {
+      TextButton(onClick = {
+        settings.saveReadingMode(readingMode)
+        onSave(key)
+      }) { Text("Save") }
+    },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
   )
 }
