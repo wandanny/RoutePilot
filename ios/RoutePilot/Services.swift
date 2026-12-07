@@ -34,7 +34,7 @@ enum AddressCleaner {
     text = replace(text, #"(?i)\bpostc(?:ode|ade|od)\s*[:.]?\s*\d{5}\b"#, "")
     text = replace(text, #"(?i)(?<!\w)(?:M\s*-\s*M|COD|NSS)(?!\w)"#, "")
     stripStrayPostcodes(&text, recipientPostcode: recipientPostcode)
-    text = replace(text, #",\s*,"#, ",")
+    for _ in 0..<3 { text = replace(text, #",\s*,"#, ",") }
     text = replace(text, #"\s{2,}"#, " ")
     return text.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
   }
