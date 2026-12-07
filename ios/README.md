@@ -1,4 +1,4 @@
-# RoutePilot for iPhone (SwiftUI) — v2.1.0 (build 11)
+# RoutePilot for iPhone (SwiftUI) — v2.2.1 (build 13)
 
 A native iOS rebuild of the Android courier route helper. It is **not** an APK wrapper. It is signed and sideloaded with a free Apple ID — no paid Apple Developer Program.
 
@@ -9,7 +9,7 @@ Design source of truth: `DESIGN.md`. Visual preview: `design-preview.html`. Prod
 Push to GitHub. The workflow `.github/workflows/ios-build.yml` runs on a macOS runner:
 
 1. Generates the Xcode project with XcodeGen from `project.yml`.
-2. Runs unit tests for label parsing, CSV parsing, route ordering, the 7-day retention cutoff, Maps-link parsing, the draft URL round-trip and duplicate tracking-ID detection on the iOS simulator. A simulator UI test for the share handoff lives in `RoutePilotUITests` but is not part of the CI gate — its SwiftData setup proved unreliable on hosted runners.
+2. Runs unit tests for label parsing, CSV parsing, route ordering, the 7-day retention cutoff, Maps-link parsing, the draft URL round-trip, duplicate tracking-ID detection, reading order and address cleanup on the iOS simulator. A simulator UI test for the share handoff lives in `RoutePilotUITests` but is not part of the CI gate — its SwiftData setup proved unreliable on hosted runners.
 3. Builds an unsigned release app (with the Share Extension embedded), packs an IPA and uploads it as `RoutePilot-unsigned-ipa`.
 
 No Mac is needed on your side. The Windows development machine cannot compile Swift; CI is the real build check.
@@ -22,10 +22,12 @@ No Mac is needed on your side. The Windows development machine cannot compile Sw
 4. In AltStore, **Install from URL** with the GitHub release URL, or share the IPA from Files.
 5. Free certificates expire after **7 days**. Keep AltServer running and use **Refresh All** in AltStore at least once a week.
 
-## Included in v2.1.0 (build 11)
+## Included in v2.2.1 (build 13)
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
-- AI-first label reading via lucif.ai with automatic on-device Apple Vision fallback, editable confirmation and a source badge.
+- AI-first label reading via lucif.ai with automatic on-device Apple Vision fallback, editable confirmation and a source badge. Reading order can be changed to on-device first in AI settings; both v2.2.1 defaults are AI first, backed by a 20-label accuracy test.
+- Multi-photo import: select any number of label photos from the library; every image is read by AI, confirmed one at a time, and failed images are skipped with a final count.
+- Address cleanup on new stops strips AWB codes, section headers and postcodes that do not match the recipient block, keeping the original raw text.
 - Local-first geocoding: bundled 5,944-entry OSM address index, then an optional TomTom key, then Apple `CLGeocoder` / Nominatim. No AI-estimated coordinates.
 - TomTom or OSRM road-duration route optimization with open-path ordering and "Optimize now"; straight-line map fallback when routing is unavailable.
 - Delivery windows editable in Add Stop and stop details; local notification 30 minutes before a window opens.

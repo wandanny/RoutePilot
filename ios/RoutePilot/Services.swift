@@ -47,7 +47,7 @@ enum AddressCleaner {
       guard let range = Range(match.range, in: text) else { continue }
       let value = String(text[range])
       if value == recipientPostcode { continue }
-      let before = String(text[..<range.lowerBound]).suffix(16)
+      let before = String(String(text[..<range.lowerBound]).suffix(16))
       if let lotContext, lotContext.firstMatch(in: before, range: NSRange(before.startIndex..., in: before)) != nil {
         continue
       }

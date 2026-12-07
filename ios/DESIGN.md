@@ -1,4 +1,4 @@
-# RoutePilot iOS — Design System (v2.1.0, build 11)
+# RoutePilot iOS — Design System (v2.2.1, build 13)
 
 ## Design read
 
@@ -263,3 +263,10 @@ Source artwork: `design-assets/icon-source.png` (the chosen parcel + route-pin m
 - [ ] v2.1.0: Share Extension is embedded in the IPA and appears in the iOS share sheet as "Share to RoutePilot" for text and web URLs.
 - [ ] v2.1.0: unit tests cover every accepted Maps-link shape, both rejections, the draft URL round-trip, the duplicate helper and the retention cutoff.
 - [ ] v2.1.0: simulator UI test opens a `routepilot://draft` URL, checks Add Stop is pre-filled and shows the three-choice duplicate alert.
+
+### v2.2.1 changes
+
+- AI first is the default in Reading order on both platforms. On-device first remains an option for speed and privacy.
+- Address cleanup runs on new stops before geocoding: AWB codes, Buyer/Seller/Order/Recipient headers, `M - M`/`COD`/`NSS`, and any 5-digit number that is not the recipient postcode are removed. Lot, plot and house-number contexts are preserved; `rawText` is untouched.
+- Multi-photo import uses the native Photos picker with no selection limit. Every selected image is read through lucif, then confirmed one at a time in the existing Add Stop sheet. Failures are skipped and counted at the end.
+- The confirm sheet and map layout are unchanged; no new screen was added.

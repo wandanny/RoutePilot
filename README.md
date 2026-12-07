@@ -4,8 +4,8 @@ Offline-first courier route helper for a small delivery operation around Taiping
 
 | Platform | Location | Status |
 |---|---|---|
-| Android | `app/` | Native Kotlin/Compose app, v2.2.0, debug build and tests passing |
-| iPhone | `ios/` | Native SwiftUI app, v2.2.0, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
+| Android | `app/` | Native Kotlin/Compose app, v2.2.1, debug build and tests passing |
+| iPhone | `ios/` | Native SwiftUI app, v2.2.1, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
 
 Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) and `ios/DESIGN.md` (iOS), with a preview at `ios/design-preview.html`.
 
@@ -13,7 +13,9 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 
 - Scan a parcel label with the camera. AI reads it first; on-device OCR is the automatic fallback when the AI key is missing, a request fails, or there is no signal. You confirm the recipient, address, postcode and phone before anything is saved.
 - Share a Google Maps link or `geo:` destination into either app; both confirm it as a stop before saving. Both detect duplicate tracking IDs and let you open the existing stop, add anyway, or skip.
-- Choose **Reading order** in AI settings: on-device first or AI first. Defaults differ by platform — iOS starts on-device, Android starts with AI — and an explicit "Improve with AI" button rescues a weak label in either mode.
+- Choose **Reading order** in AI settings: on-device first or AI first. Both platforms now default to **AI first**, backed by a 20-label accuracy test; on-device stays available as a faster, private option. An explicit "Improve with AI" button rescues a weak label in either mode.
+- Multi-photo import: select a batch from the gallery and every image goes through AI, with one confirm sheet per label and a final count of failures.
+- Saved addresses are cleaned before geocoding: AWB codes, label section headers and postcodes that don't match the recipient block are removed, keeping the original raw text.
 - Keep stops in a local, offline-first store. No account, no backend, no sync, no proof-of-delivery photos or signatures.
 - Order stops with road durations, ending at the farthest efficient stop. "Optimize now" re-plans on demand, and the order is refreshed as stops are completed.
 - Show an in-app map with numbered stops, a route line and recenter, plus a Google Maps handoff that splits long routes into batches of nine stops.
@@ -23,6 +25,7 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 
 ## Android
 
+- **v2.2.1 makes AI the default on both platforms**, adds multi-photo AI batch import and cleans saved addresses before geocoding so stray AWB codes and sender postcodes cannot send the map to the wrong city.
 - **v2.2.0 adds a Reading order setting**: AI settings now lets you choose On-device first or AI first for label scanning. Android defaults to AI first (its on-device recogniser is weaker on creased labels); iOS defaults to on-device first for speed and privacy. The other reader runs automatically only on failure or an empty result — warnings alone never trigger a silent cloud call.
 - **v2.1.0 adds share/geo: receivers**: share a Google Maps link or `geo:` destination into RoutePilot and confirm it as a stop. Short links are resolved online; coordinates-only shares get a reverse-geocoded label; unparseable text is shown for manual editing, with an optional lucif fallback when you have consented. Every stop carries a source badge and its raw share text.
 - **v2.0.0 reached parity with iOS v1.1.0**: the shared enriched offline address index, a per-route **Lock route order** pill, and the same four-destination layout (Route, Scan, Map, Archive) with a Failed filter chip.
@@ -41,7 +44,7 @@ cd app
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
-The v2.2.0 build is published at the [v2.2.0-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.2.0-android/RoutePilot-v2.2.0.apk) as `RoutePilot-v2.2.0.apk`. It is debug-signed, so it can be sideloaded directly.
+The v2.2.1 build is published at the [v2.2.1-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.2.1-android/RoutePilot-v2.2.1.apk) as `RoutePilot-v2.2.1.apk`. It is debug-signed, so it can be sideloaded directly.
 
 Install on a connected device or emulator:
 
@@ -60,7 +63,7 @@ cd app
 
 SwiftUI, SwiftData, MapKit, iOS 17+, no third-party SDK. Built unsigned by `.github/workflows/ios-build.yml` on a macOS runner, then signed on your iPhone with AltStore and a free Apple ID. No paid Apple Developer Program, no Mac required locally.
 
-Key features in v2.2.0:
+Key features in v2.2.1:
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
 - AI-first scanning with automatic Apple Vision fallback, editable confirmation, and a "Read by AI" / "Read on device" badge.
@@ -70,11 +73,12 @@ Key features in v2.2.0:
 - MapKit map with numbered markers, route polyline and a glass stats panel; batched Google Maps handoff with a visible batch tally.
 - Delivery windows in Add/Edit, 30-minute notifications, up/down reorder in the detail sheet, JSON backup/restore, custom app icon, route-line loading animation, full light/dark mode, Dynamic Type and VoiceOver.
 - Optional per-route **Lock route order** switch: while locked, geocoding still runs but the saved stop order stays fixed until you unlock; new stops append, and "Optimize now" asks before overriding. A **Locked** pill sits beside the Route title.
+- **v2.2.1 makes AI first the default**, adds multi-photo AI import from the library, and cleans addresses before geocoding using the recipient postcode only.
 - **v2.2.0 adds Reading order and fixes the photo-library picker**: AI settings now offers On-device first / AI first, defaulting to on-device on iOS (Android defaults to AI), plus an explicit "Improve with AI" button on the scan confirm sheet. Choosing a label from the photo library now opens the library on the first tap.
 - **v2.1.0 reaches feature parity with Android 2.1.0**: a "Share to RoutePilot" extension accepts Maps links and `geo:` destinations, hands them to the app through `routepilot://draft`, reverse-geocodes coordinates with MapKit and opens the same pre-filled Add sheet. Exact tracking-ID duplicate detection now runs on Add, Scan, CSV import and shared stops, with Open existing / Add anyway / Skip.
 - v1.2.0 added editable Tracking ID, Source and Raw text fields on Add/Scan, a 7-day PII purge for archived stops with a "Cleared" badge, and the same on-device/privacy wording as Android. CSV export remains intentionally out of scope on iOS.
 
-Download the latest published unsigned IPA from the [v2.2.0-ios release](https://github.com/wandanny/RoutePilot/releases/download/v2.2.0-ios/RoutePilot-v2.2.0.ipa). In AltStore, use **Install from URL** with that link, or share the IPA from Files.
+Download the latest published unsigned IPA from the [v2.2.1-ios release](https://github.com/wandanny/RoutePilot/releases/download/v2.2.1-ios/RoutePilot-v2.2.1.ipa). In AltStore, use **Install from URL** with that link, or share the IPA from Files.
 
 Because the signing certificate is free, it expires after **7 days**. Keep AltServer running on the PC and use **Refresh All** in AltStore at least weekly, or the app will stop opening. See `ios/README.md` for full sideload instructions.
 
