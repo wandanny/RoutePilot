@@ -13,6 +13,7 @@ import com.local.routepilot.data.ReverseGeocoder
 import com.local.routepilot.data.RoutePlanner
 import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.domain.AddResult
+import com.local.routepilot.domain.AddressCleaner
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteEngine
 import com.local.routepilot.domain.RouteInfo
@@ -327,7 +328,7 @@ class MainScreenViewModel(
       }
       val stop = Stop(
         routeId = route.id,
-        address = address,
+        address = AddressCleaner.clean(address, ""),
         label = fields.label.trim(),
         recipient = fields.recipient.trim(),
         phone = fields.phone.trim(),

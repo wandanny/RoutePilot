@@ -75,8 +75,8 @@ fun LabelScannerScreen(onClose: () -> Unit) {
     cameraGranted = it
     if (!it) showCameraRationale = true
   }
-  val libraryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-    uri?.let { viewModel.processLibraryImage(context, it) }
+  val libraryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    if (uris.isNotEmpty()) viewModel.processBatch(context, uris)
   }
   val reduceMotion = remember {
     runCatching {

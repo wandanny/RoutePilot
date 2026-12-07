@@ -17,6 +17,7 @@ import com.local.routepilot.data.ImagePreparer
 import com.local.routepilot.data.LabelParser
 import com.local.routepilot.data.LucifClient
 import com.local.routepilot.data.RouteRepository
+import com.local.routepilot.domain.AddressCleaner
 import com.local.routepilot.domain.ScanReadingOrder
 import com.local.routepilot.domain.Stop
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,10 @@ class ScanViewModel(
 
   private var capturedBitmap: Bitmap? = null
   private var textBounds: Rect? = null
+  private var batchQueue: List<Uri> = emptyList()
+  private var batchContext: Context? = null
+  private var batchActive = false
+  private var batchFailures = 0
 
   fun process(bitmap: Bitmap) {
     releasePhoto()
@@ -184,6 +189,65 @@ class ScanViewModel(
     }
   }
 
+  fun processBatch(context: Context, uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    if (settings.apiKey().isBlank()) {
+      _uiState.value = _uiState.value.copy(openSettings = true)
+      return
+    }
+    if (!settings.hasConsent()) {
+      _uiState.value = _uiState.value.copy(showConsent = true)
+      return
+    }
+    batchContext = context.applicationContext
+    batchQueue = uris
+    batchFailures = 0
+    batchActive = true
+    processNextBatchItem()
+  }
+
+  private fun processNextBatchItem() {
+    val uri = batchQueue.firstOrNull()
+    if (uri == null) {
+      val failures = batchFailures
+      batchActive = false
+      batchFailures = 0
+      batchContext = null
+      batchQueue = emptyList()
+      _uiState.value = ScanUiState(
+        phase = ScanPhase.CAMERA,
+        sessionCount = _uiState.value.sessionCount,
+        cloudCount = _uiState.value.cloudCount,
+        keyConfigured = settings.apiKey().isNotBlank(),
+        message = if (failures == 0) "Batch complete" else "Batch complete — $failures failed",
+      )
+      return
+    }
+    batchQueue = batchQueue.drop(1)
+    val context = batchContext ?: return
+    viewModelScope.launch {
+      val bitmap = withContext(Dispatchers.IO) {
+        runCatching {
+          context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+      }
+      if (bitmap == null) {
+        batchFailures += 1
+        processNextBatchItem()
+        return@launch
+      }
+      capturedBitmap = bitmap
+      val fields = readCloud(bitmap)
+      if (fields == null) {
+        batchFailures += 1
+        releasePhoto()
+        processNextBatchItem()
+        return@launch
+      }
+      applyCloud(fields)
+    }
+  }
+
   fun update(field: String, value: String) {
     _uiState.value = when (field) {
       "name" -> _uiState.value.copy(name = value)
@@ -280,10 +344,12 @@ class ScanViewModel(
       } else {
         current.address
       }
+      val recipientPostcode = if (Regex("^\\d{5}$").matches(current.postcode.trim())) current.postcode.trim() else ""
+      val cleanAddress = AddressCleaner.clean(fullAddress, recipientPostcode)
       repository.addStop(
         Stop(
           routeId = route.id,
-          address = fullAddress,
+          address = cleanAddress,
           label = current.name,
           recipient = current.name,
           phone = current.phone,
@@ -298,14 +364,19 @@ class ScanViewModel(
         sessionCount = current.sessionCount + 1,
         cloudCount = current.cloudCount,
         keyConfigured = settings.apiKey().isNotBlank(),
-        message = "Stop added",
+        message = if (batchActive) null else "Stop added",
       )
+      if (batchActive) processNextBatchItem()
     }
   }
 
   fun backToCamera() {
     releasePhoto()
     _sourceLabel.value = ""
+    if (batchActive) {
+      processNextBatchItem()
+      return
+    }
     _uiState.value = ScanUiState(
       phase = ScanPhase.CAMERA,
       sessionCount = _uiState.value.sessionCount,

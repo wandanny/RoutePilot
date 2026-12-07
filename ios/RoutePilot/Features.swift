@@ -272,7 +272,6 @@ struct ContentView: View {
       ScanView(
         onSave: { values in
           addStop(values)
-          showScan = false
         },
         onMessage: { message = $0 },
         onConsent: { showConsent = true }
@@ -652,7 +651,9 @@ struct ContentView: View {
   }
 
   private func insertStop(_ values: StopFormValues) {
-    let fullAddress = values.postcode.isEmpty ? values.address : "\(values.address), \(values.postcode)"
+    let rawAddress = values.postcode.isEmpty ? values.address : "\(values.address), \(values.postcode)"
+    let validPostcode = values.postcode.range(of: #"^\d{5}$"#, options: .regularExpression) != nil ? values.postcode : ""
+    let fullAddress = AddressCleaner.clean(rawAddress, recipientPostcode: validPostcode)
     let stop = StopRecord(
       route: activeRoute,
       address: fullAddress,
@@ -1336,6 +1337,10 @@ struct ScanView: View {
   @State private var sourceLabel = ""
   @State private var showSettings = false
   @State private var busy = false
+  @State private var photoItems: [PhotosPickerItem] = []
+  @State private var batchQueue: [UIImage] = []
+  @State private var batchFailures = 0
+  @State private var batchActive = false
   let onSave: (StopFormValues) -> Void
   let onMessage: (String) -> Void
   let onConsent: () -> Void
@@ -1378,7 +1383,7 @@ struct ScanView: View {
             }
             SecondaryButton(title: "Improve with AI") { improveWithAI() }
             PrimaryButton(title: "Save stop", systemImage: "checkmark") { save() }
-            SecondaryButton(title: "Retake") { self.image = nil }
+            SecondaryButton(title: "Retake") { skipCurrent() }
           } else {
             Image(systemName: "camera.viewfinder").font(.system(size: 56))
               .foregroundStyle(RP.accentText(scheme))
@@ -1387,8 +1392,12 @@ struct ScanView: View {
             PrimaryButton(title: "Take photo", systemImage: "camera") {
               source = .camera; showPicker = true
             }
-            SecondaryButton(title: "Choose from photo library") {
-              source = .photoLibrary; showPicker = true
+            PhotosPicker(selection: $photoItems, matching: .images) {
+              HStack {
+                Image(systemName: "photo")
+                Text("Choose from photo library")
+              }
+              .font(.system(size: 17)).foregroundStyle(RP.accentText(scheme))
             }
           }
           Button("AI settings") { showSettings = true }
@@ -1407,6 +1416,9 @@ struct ScanView: View {
         .id(source)
       }
       .sheet(isPresented: $showSettings) { AiSettingsView() }
+      .onChange(of: photoItems) { _, items in
+        Task { await loadBatch(items) }
+      }
     }
   }
 
@@ -1444,6 +1456,70 @@ struct ScanView: View {
     sourceLabel = "Read on device"
     if onDevice.warnings.isEmpty { warnings = ["Read on device — check the details"] }
     busy = false
+  }
+
+  private func loadBatch(_ items: [PhotosPickerItem]) async {
+    guard !items.isEmpty else { return }
+    guard !KeychainStore.read(key: "lucif_api_key").isEmpty, CloudConsent.granted else {
+      onConsent()
+      showSettings = true
+      return
+    }
+    var images: [UIImage] = []
+    for item in items {
+      if let data = try? await item.loadTransferable(type: Data.self),
+         let loaded = UIImage(data: data) {
+        images.append(loaded)
+      }
+    }
+    await MainActor.run {
+      photoItems = []
+      guard !images.isEmpty else {
+        onMessage("No photos could be loaded")
+        return
+      }
+      batchQueue = images
+      batchFailures = 0
+      batchActive = true
+      processNextBatchItem()
+    }
+  }
+
+  private func processNextBatchItem() {
+    guard batchActive else { return }
+    guard let next = batchQueue.first else {
+      let failures = batchFailures
+      batchActive = false
+      batchFailures = 0
+      batchQueue = []
+      image = nil
+      busy = false
+      onMessage(failures == 0 ? "Batch complete" : "Batch complete — \(failures) failed")
+      return
+    }
+    batchQueue.removeFirst()
+    busy = true
+    Task {
+      defer { busy = false }
+      if let result = try? await LucifClient.fields(from: next) {
+        await MainActor.run {
+          image = next
+          apply(result)
+          sourceLabel = "Read by AI"
+        }
+      } else {
+        batchFailures += 1
+        await MainActor.run { processNextBatchItem() }
+      }
+    }
+  }
+
+  private func skipCurrent() {
+    if batchActive {
+      processNextBatchItem()
+    } else {
+      image = nil
+    }
   }
 
   private func improveWithAI() {
@@ -1491,7 +1567,11 @@ struct ScanView: View {
       source: stopSource,
       rawText: rawText
     ))
-    dismiss()
+    if batchActive {
+      processNextBatchItem()
+    } else {
+      dismiss()
+    }
   }
 }
 

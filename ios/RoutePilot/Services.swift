@@ -25,13 +25,53 @@ enum CloudConsent {
   }
 }
 
+enum AddressCleaner {
+  static func clean(_ address: String, recipientPostcode: String) -> String {
+    var text = address
+    text = replace(text, #"(?i)\b(?:SPXMY|MY)[A-Z0-9]{8,}\b"#, "")
+    text = replace(text, #"(?i)\b(?:buyer|seller|order|recipient)\s+details\s*(?:\([^)]*\))?"#, "")
+    text = replace(text, #"(?i)\b(?:penerima|pengirim)\b"#, "")
+    text = replace(text, #"(?i)\bpostc(?:ode|ade|od)\s*[:.]?\s*\d{5}\b"#, "")
+    text = replace(text, #"(?i)(?<!\w)(?:M\s*-\s*M|COD|NSS)(?!\w)"#, "")
+    stripStrayPostcodes(&text, recipientPostcode: recipientPostcode)
+    text = replace(text, #",\s*,"#, ",")
+    text = replace(text, #"\s{2,}"#, " ")
+    return text.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+  }
+
+  private static func stripStrayPostcodes(_ text: inout String, recipientPostcode: String) {
+    guard let regex = try? NSRegularExpression(pattern: #"\b\d{5}\b"#) else { return }
+    let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed()
+    let lotContext = try? NSRegularExpression(pattern: #"(?i)(?:lot|plot|no\.?|jln|jalan)\s*\D{0,3}$"#)
+    for match in matches {
+      guard let range = Range(match.range, in: text) else { continue }
+      let value = String(text[range])
+      if value == recipientPostcode { continue }
+      let before = String(text[..<range.lowerBound]).suffix(16)
+      if let lotContext, lotContext.firstMatch(in: before, range: NSRange(before.startIndex..., in: before)) != nil {
+        continue
+      }
+      text.removeSubrange(range)
+    }
+  }
+
+  private static func replace(_ text: String, _ pattern: String, _ template: String) -> String {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    return regex.stringByReplacingMatches(
+      in: text,
+      range: NSRange(text.startIndex..., in: text),
+      withTemplate: template
+    )
+  }
+}
+
 enum ReadingOrder {
   static let onDevice = "on_device"
   static let ai = "ai"
   private static let key = "routepilot.reading_mode"
 
   static var mode: String {
-    return UserDefaults.standard.string(forKey: key) ?? onDevice
+    return UserDefaults.standard.string(forKey: key) ?? ai
   }
 
   static func save(_ mode: String) {
