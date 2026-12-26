@@ -1341,6 +1341,9 @@ struct ScanView: View {
   @State private var batchQueue: [UIImage] = []
   @State private var batchFailures = 0
   @State private var batchActive = false
+  @State private var screenshotItems: [PhotosPickerItem] = []
+  @State private var screenshotReview: [ScreenshotStop] = []
+  @State private var showScreenshotReview = false
   let onSave: (StopFormValues) -> Void
   let onMessage: (String) -> Void
   let onConsent: () -> Void
@@ -1399,6 +1402,13 @@ struct ScanView: View {
               }
               .font(.system(size: 17)).foregroundStyle(RP.accentText(scheme))
             }
+            PhotosPicker(selection: $screenshotItems, matching: .images) {
+              HStack {
+                Image(systemName: "list.bullet.rectangle")
+                Text("Import list screenshot")
+              }
+              .font(.system(size: 17)).foregroundStyle(RP.accentText(scheme))
+            }
           }
           Button("AI settings") { showSettings = true }
             .font(.system(size: 14)).foregroundStyle(RP.accentText(scheme))
@@ -1418,6 +1428,20 @@ struct ScanView: View {
       .sheet(isPresented: $showSettings) { AiSettingsView() }
       .onChange(of: photoItems) { _, items in
         Task { await loadBatch(items) }
+      }
+      .onChange(of: screenshotItems) { _, items in
+        Task { await loadScreenshots(items) }
+      }
+      .sheet(isPresented: $showScreenshotReview) {
+        ScreenshotReviewView(
+          initial: screenshotReview,
+          onAdd: { values in
+            for item in values { onSave(item) }
+            showScreenshotReview = false
+            dismiss()
+          },
+          onCancel: { showScreenshotReview = false }
+        )
       }
     }
   }
@@ -1456,6 +1480,35 @@ struct ScanView: View {
     sourceLabel = "Read on device"
     if onDevice.warnings.isEmpty { warnings = ["Read on device — check the details"] }
     busy = false
+  }
+
+  private func loadScreenshots(_ items: [PhotosPickerItem]) async {
+    guard !items.isEmpty else { return }
+    guard !KeychainStore.read(key: "lucif_api_key").isEmpty, CloudConsent.granted else {
+      onConsent()
+      showSettings = true
+      return
+    }
+    busy = true
+    var collected: [ScreenshotStop] = []
+    var failures = 0
+    for item in items {
+      guard let data = try? await item.loadTransferable(type: Data.self),
+            let image = UIImage(data: data),
+            let rows = try? await LucifClient.stops(fromScreenshot: image) else {
+        failures += 1
+        continue
+      }
+      collected.append(contentsOf: rows)
+    }
+    busy = false
+    screenshotItems = []
+    if collected.isEmpty {
+      onMessage(failures == 0 ? "No stops found in the screenshots" : "Could not read the screenshots")
+      return
+    }
+    screenshotReview = collected
+    showScreenshotReview = true
   }
 
   private func loadBatch(_ items: [PhotosPickerItem]) async {
@@ -1571,6 +1624,74 @@ struct ScanView: View {
       processNextBatchItem()
     } else {
       dismiss()
+    }
+  }
+}
+
+private struct ScreenshotDraft: Identifiable {
+  let id = UUID()
+  var stop: ScreenshotStop
+  var included = true
+}
+
+struct ScreenshotReviewView: View {
+  @Environment(\.colorScheme) private var scheme
+  @State private var drafts: [ScreenshotDraft]
+  let onAdd: ([StopFormValues]) -> Void
+  let onCancel: () -> Void
+
+  init(
+    initial: [ScreenshotStop],
+    onAdd: @escaping ([StopFormValues]) -> Void,
+    onCancel: @escaping () -> Void
+  ) {
+    _drafts = State(initialValue: initial.map { ScreenshotDraft(stop: $0) })
+    self.onAdd = onAdd
+    self.onCancel = onCancel
+  }
+
+  private var selectedCount: Int {
+    return drafts.filter { $0.included && !$0.stop.address.trimmingCharacters(in: .whitespaces).isEmpty }.count
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        ForEach($drafts) { $draft in
+          VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $draft.included) { Text("Include stop") }
+            TextField("Recipient", text: $draft.stop.name)
+            TextField("Address", text: $draft.stop.address)
+            HStack {
+              TextField("Postcode", text: $draft.stop.postcode)
+              TextField("Tracking ID", text: $draft.stop.trackingId)
+            }
+          }
+          .padding(.vertical, 4)
+        }
+      }
+      .navigationTitle("Review stops")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { onCancel() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Add \(selectedCount)") {
+            onAdd(drafts.filter { $0.included }.map { draft in
+              StopFormValues(
+                address: draft.stop.address,
+                label: draft.stop.name,
+                recipient: draft.stop.name,
+                postcode: draft.stop.postcode,
+                trackingId: draft.stop.trackingId,
+                source: StopSource.lucif,
+                rawText: draft.stop.name
+              )
+            })
+          }
+          .disabled(selectedCount == 0)
+        }
+      }
     }
   }
 }

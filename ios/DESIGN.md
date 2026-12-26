@@ -1,4 +1,4 @@
-# RoutePilot iOS — Design System (v2.2.1, build 13)
+# RoutePilot iOS — Design System (v2.3.0, build 14)
 
 ## Design read
 
@@ -270,3 +270,4 @@ Source artwork: `design-assets/icon-source.png` (the chosen parcel + route-pin m
 - Address cleanup runs on new stops before geocoding: AWB codes, Buyer/Seller/Order/Recipient headers, `M - M`/`COD`/`NSS`, and any 5-digit number that is not the recipient postcode are removed. Lot, plot and house-number contexts are preserved; `rawText` is untouched.
 - Multi-photo import uses the native Photos picker with no selection limit. Every selected image is read through lucif, then confirmed one at a time in the existing Add Stop sheet. Failures are skipped and counted at the end.
 - The confirm sheet and map layout are unchanged; no new screen was added.
+- v2.3.0 adds an "Import list screenshot" Photos picker beside the batch library button and a bulk review sheet with one editable row per delivery stop. No background reading of other apps.

@@ -1,5 +1,7 @@
 package com.local.routepilot.data
 
+import com.local.routepilot.domain.ScreenshotListParser
+import com.local.routepilot.domain.ScreenshotStop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -127,6 +129,55 @@ class LucifClient(private val settings: AiSettings) {
       parseFields(content)
     }
 
+  suspend fun extractList(jpeg: ByteArray): List<ScreenshotStop> = withContext(Dispatchers.IO) {
+    val key = settings.apiKey()
+    require(key.isNotBlank()) { "Set an API key in AI settings first" }
+    val base64 = Base64.getEncoder().encodeToString(jpeg)
+    val body = buildJsonObject {
+      put("model", "lucif")
+      put("max_tokens", 2000)
+      put(
+        "messages",
+        buildJsonArray {
+          add(
+            buildJsonObject {
+              put("role", "user")
+              put(
+                "content",
+                buildJsonArray {
+                  add(buildJsonObject { put("type", "text"); put("text", LIST_PROMPT) })
+                  add(
+                    buildJsonObject {
+                      put("type", "image_url")
+                      put("image_url", buildJsonObject { put("url", "data:image/jpeg;base64,$base64") })
+                    },
+                  )
+                },
+              )
+            },
+          )
+        },
+      )
+    }.toString()
+    val request = Request.Builder()
+      .url(ENDPOINT)
+      .addHeader("Authorization", "Bearer $key")
+      .addHeader("Content-Type", "application/json")
+      .addHeader("User-Agent", "okhttp/4.12.0")
+      .post(body.toRequestBody(JSON_MEDIA))
+      .build()
+    val raw = client.newCall(request).execute().use { response ->
+      val text = response.body?.string().orEmpty()
+      if (!response.isSuccessful) error("Service returned ${response.code}: ${text.take(120)}")
+      text
+    }
+    val content = JSON.parseToJsonElement(raw).jsonObject
+      .get("choices")?.jsonArray?.firstOrNull()?.jsonObject
+      ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
+      ?: error("No content in response")
+    ScreenshotListParser.parse(content)
+  }
+
   companion object {
     private const val ENDPOINT = "https://lucif.ai/v1/chat/completions"
     private val JSON_MEDIA = "application/json".toMediaType()
@@ -134,6 +185,10 @@ class LucifClient(private val settings: AiSettings) {
     private const val PROMPT =
       "Read this parcel label. Return ONLY compact JSON: {\"name\":...,\"address\":...,\"postcode\":...} " +
         "for the RECIPIENT, not the sender. Use null if unknown."
+    private const val LIST_PROMPT =
+      "Read this courier delivery list screenshot. Return ONLY a compact JSON array, one object per " +
+        "delivery stop in reading order: [{\"name\":...,\"address\":...,\"postcode\":...,\"trackingId\":...}]. " +
+        "Use null for unknown fields. Do not include sender or warehouse addresses."
     private const val SHARE_PROMPT =
       "Read this shared delivery text and return ONLY compact JSON: " +
         "{\"name\":...,\"address\":...,\"postcode\":...} for the recipient. " +

@@ -25,6 +25,58 @@ enum CloudConsent {
   }
 }
 
+struct ScreenshotStop: Codable, Equatable {
+  var name: String = ""
+  var address: String = ""
+  var postcode: String = ""
+  var trackingId: String = ""
+}
+
+enum ScreenshotListParser {
+  static func parse(_ raw: String) -> [ScreenshotStop] {
+    let start = raw.firstIndex(of: "[")
+    let end = raw.lastIndex(of: "]")
+    var slice: String
+    if let start, let end, end > start {
+      slice = String(raw[start...end])
+    } else {
+      guard let objectStart = raw.firstIndex(of: "{"),
+            let objectEnd = raw.lastIndex(of: "}"),
+            objectEnd > objectStart else { return [] }
+      let wrapper = String(raw[objectStart...objectEnd])
+      guard let data = wrapper.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [String: Any],
+            let array = obj["stops"] as? [Any] else { return [] }
+      slice = (try? JSONSerialization.data(withJSONObject: array, options: [])).flatMap {
+        String(data: $0, encoding: .utf8)
+      } ?? ""
+    }
+    guard let data = slice.data(using: .utf8),
+          let array = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [Any] else {
+      return []
+    }
+    return array.compactMap { item -> ScreenshotStop? in
+      guard let dict = item as? [String: Any] else { return nil }
+      let stop = ScreenshotStop(
+        name: text(dict["name"]),
+        address: text(dict["address"]),
+        postcode: text(dict["postcode"]),
+        trackingId: text(dict["trackingId"])
+      )
+      return stop.name.isEmpty && stop.address.isEmpty ? nil : stop
+    }
+  }
+
+  private static func text(_ value: Any?) -> String {
+    guard let value, !(value is NSNull) else { return "" }
+    if let string = value as? String {
+      return string.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let number = value as? NSNumber { return number.stringValue }
+    return ""
+  }
+}
+
 enum AddressCleaner {
   static func clean(_ address: String, recipientPostcode: String) -> String {
     var text = address
@@ -352,6 +404,36 @@ enum LucifClient {
     ]
     let content = try await chat(body, key: key)
     return decodeFields(content)
+  }
+
+  static func stops(fromScreenshot image: UIImage) async throws -> [ScreenshotStop] {
+    let key = KeychainStore.read(key: "lucif_api_key")
+    guard !key.isEmpty else {
+      throw NSError(domain: "RoutePilot", code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "Set an API key in AI settings"])
+    }
+    let scaled: UIImage
+    if max(image.size.width, image.size.height) > 1280 {
+      let ratio = 1280 / max(image.size.width, image.size.height)
+      let size = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+      scaled = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    } else {
+      scaled = image
+    }
+    guard let data = scaled.jpegData(compressionQuality: 0.82) else {
+      throw NSError(domain: "RoutePilot", code: 2)
+    }
+    let prompt = "Read this courier delivery list screenshot. Return ONLY a compact JSON array, one object per delivery stop in reading order: [{\"name\":...,\"address\":...,\"postcode\":...,\"trackingId\":...}]. Use null for unknown fields. Do not include sender or warehouse addresses."
+    let body: [String: Any] = [
+      "model": "lucif",
+      "max_tokens": 2000,
+      "messages": [["role": "user", "content": [
+        ["type": "text", "text": prompt],
+        ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + data.base64EncodedString()]],
+      ]]],
+    ]
+    let content = try await chat(body, key: key)
+    return ScreenshotListParser.parse(content)
   }
 
   private static func chat(_ body: [String: Any], key: String) async throws -> String {

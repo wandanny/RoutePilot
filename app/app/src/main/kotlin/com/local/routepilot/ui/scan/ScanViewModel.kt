@@ -18,8 +18,11 @@ import com.local.routepilot.data.LabelParser
 import com.local.routepilot.data.LucifClient
 import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.domain.AddressCleaner
+import com.local.routepilot.domain.AddResult
 import com.local.routepilot.domain.ScanReadingOrder
+import com.local.routepilot.domain.ScreenshotStop
 import com.local.routepilot.domain.Stop
+import com.local.routepilot.domain.StopSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class ScanPhase { CAMERA, CONFIRM, DUPLICATE, ERROR }
+enum class ScanPhase { CAMERA, CONFIRM, DUPLICATE, ERROR, SCREENSHOT_REVIEW }
 
 data class ScanUiState(
   val phase: ScanPhase = ScanPhase.CAMERA,
@@ -67,6 +70,9 @@ class ScanViewModel(
 
   private val _sourceLabel = MutableStateFlow("")
   val sourceLabel: StateFlow<String> = _sourceLabel.asStateFlow()
+
+  private val _screenshotRows = MutableStateFlow<List<ScreenshotStop>>(emptyList())
+  val screenshotRows: StateFlow<List<ScreenshotStop>> = _screenshotRows.asStateFlow()
 
   private var capturedBitmap: Bitmap? = null
   private var textBounds: Rect? = null
@@ -246,6 +252,116 @@ class ScanViewModel(
       }
       applyCloud(fields)
     }
+  }
+
+  fun processScreenshots(context: Context, uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    if (settings.apiKey().isBlank()) {
+      _uiState.value = _uiState.value.copy(openSettings = true)
+      return
+    }
+    if (!settings.hasConsent()) {
+      _uiState.value = _uiState.value.copy(showConsent = true)
+      return
+    }
+    batchActive = false
+    viewModelScope.launch {
+      val collected = mutableListOf<ScreenshotStop>()
+      var failures = 0
+      for (uri in uris) {
+        val bitmap = withContext(Dispatchers.IO) {
+          runCatching {
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+          }.getOrNull()
+        }
+        if (bitmap == null) {
+          failures += 1
+          continue
+        }
+        val rows = runCatching { cloud.extractList(ImagePreparer.prepare(bitmap, null)) }
+          .getOrDefault(emptyList())
+        if (rows.isEmpty()) failures += 1 else collected.addAll(rows)
+      }
+      if (collected.isEmpty()) {
+        _uiState.value = _uiState.value.copy(
+          phase = ScanPhase.CAMERA,
+          message = if (failures == 0) "No stops found in the screenshots" else "Could not read the screenshots",
+        )
+        return@launch
+      }
+      _screenshotRows.value = collected
+      _sourceLabel.value = "Read by AI"
+      _uiState.value = ScanUiState(
+        phase = ScanPhase.SCREENSHOT_REVIEW,
+        sessionCount = _uiState.value.sessionCount,
+        cloudCount = _uiState.value.cloudCount + collected.size,
+        keyConfigured = true,
+        message = if (failures == 0) null else "$failures screenshot(s) could not be read",
+      )
+    }
+  }
+
+  fun commitScreenshotRows(rows: List<ScreenshotStop>) {
+    viewModelScope.launch {
+      val route = repository.activeRoute.first()
+      if (route == null) {
+        _uiState.value = _uiState.value.copy(message = "No active route")
+        return@launch
+      }
+      var added = 0
+      var duplicates = 0
+      var blank = 0
+      for (row in rows) {
+        if (row.address.isBlank()) {
+          blank += 1
+          continue
+        }
+        val postcode = if (Regex("^\\d{5}$").matches(row.postcode.trim())) row.postcode.trim() else ""
+        val rawAddress = if (postcode.isNotBlank() && !row.address.contains(postcode)) {
+          "${row.address}, $postcode"
+        } else {
+          row.address
+        }
+        val clean = AddressCleaner.clean(rawAddress, postcode)
+        val result = repository.addStop(
+          Stop(
+            routeId = route.id,
+            address = clean,
+            label = row.name.trim(),
+            recipient = row.name.trim(),
+            trackingId = row.trackingId.trim(),
+            source = StopSource.LUCIF,
+            rawText = row.name.trim(),
+          ),
+        )
+        if (result is AddResult.Duplicate) duplicates += 1 else added += 1
+      }
+      _screenshotRows.value = emptyList()
+      _sourceLabel.value = ""
+      val summary = buildString {
+        append("Added $added stops")
+        if (duplicates > 0) append(", $duplicates duplicates skipped")
+        if (blank > 0) append(", $blank without address skipped")
+      }
+      _uiState.value = ScanUiState(
+        phase = ScanPhase.CAMERA,
+        sessionCount = _uiState.value.sessionCount + added,
+        cloudCount = _uiState.value.cloudCount,
+        keyConfigured = settings.apiKey().isNotBlank(),
+        message = summary,
+      )
+    }
+  }
+
+  fun cancelScreenshotReview() {
+    _screenshotRows.value = emptyList()
+    _sourceLabel.value = ""
+    _uiState.value = ScanUiState(
+      phase = ScanPhase.CAMERA,
+      sessionCount = _uiState.value.sessionCount,
+      cloudCount = _uiState.value.cloudCount,
+      keyConfigured = settings.apiKey().isNotBlank(),
+    )
   }
 
   fun update(field: String, value: String) {

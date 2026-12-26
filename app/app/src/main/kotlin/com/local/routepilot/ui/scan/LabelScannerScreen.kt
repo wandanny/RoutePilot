@@ -30,6 +30,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.local.routepilot.data.AiSettings
 import com.local.routepilot.domain.ScanReadingOrder
+import com.local.routepilot.domain.ScreenshotStop
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -78,6 +81,10 @@ fun LabelScannerScreen(onClose: () -> Unit) {
   val libraryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
     if (uris.isNotEmpty()) viewModel.processBatch(context, uris)
   }
+  val screenshotLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    if (uris.isNotEmpty()) viewModel.processScreenshots(context, uris)
+  }
+  val screenshotRows by viewModel.screenshotRows.collectAsState(emptyList())
   val reduceMotion = remember {
     runCatching {
       Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -132,6 +139,14 @@ fun LabelScannerScreen(onClose: () -> Unit) {
       ScanPhase.CONFIRM -> ConfirmScreen(state, viewModel)
       ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel)
       ScanPhase.ERROR -> ErrorScreen(state, viewModel)
+      ScanPhase.SCREENSHOT_REVIEW -> ScreenshotReviewScreen(screenshotRows, viewModel)
+    }
+
+    if (state.phase == ScanPhase.CAMERA && cameraGranted) {
+      OutlinedButton(
+        onClick = { screenshotLauncher.launch("image/*") },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+      ) { Text("Import list screenshot") }
     }
 
     if (state.busy || state.cloudBusy) {
@@ -182,6 +197,93 @@ fun LabelScannerScreen(onClose: () -> Unit) {
       },
       dismissButton = { TextButton(onClick = { showCameraRationale = false }) { Text("Not now") } },
     )
+  }
+}
+
+private data class ScreenshotDraft(
+  val name: String,
+  val address: String,
+  val postcode: String,
+  val trackingId: String,
+  val included: Boolean = true,
+)
+
+@Composable
+private fun ScreenshotReviewScreen(
+  rows: List<ScreenshotStop>,
+  viewModel: ScanViewModel,
+) {
+  var drafts by remember(rows) {
+    mutableStateOf(rows.map { ScreenshotDraft(it.name, it.address, it.postcode, it.trackingId) })
+  }
+  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Text("Review imported stops", style = MaterialTheme.typography.titleMedium)
+    Text(
+      "Edit or untick any row before adding. Addresses are cleaned automatically.",
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    drafts.forEachIndexed { index, draft ->
+      Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+      ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+              checked = draft.included,
+              onCheckedChange = { checked ->
+                drafts = drafts.mapIndexed { i, item -> if (i == index) item.copy(included = checked) else item }
+              },
+            )
+            Text("Stop ${index + 1}", style = MaterialTheme.typography.labelLarge)
+          }
+          OutlinedTextField(
+            draft.name,
+            { value -> drafts = drafts.mapIndexed { i, item -> if (i == index) item.copy(name = value) else item } },
+            label = { Text("Recipient") },
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            draft.address,
+            { value -> drafts = drafts.mapIndexed { i, item -> if (i == index) item.copy(address = value) else item } },
+            label = { Text("Address") },
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              draft.postcode,
+              { value -> drafts = drafts.mapIndexed { i, item -> if (i == index) item.copy(postcode = value) else item } },
+              label = { Text("Postcode") },
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              draft.trackingId,
+              { value -> drafts = drafts.mapIndexed { i, item -> if (i == index) item.copy(trackingId = value) else item } },
+              label = { Text("Tracking ID") },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+    val selected = drafts.count { it.included && it.address.isNotBlank() }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = { viewModel.cancelScreenshotReview() }, modifier = Modifier.weight(1f)) {
+        Text("Cancel")
+      }
+      Button(
+        onClick = {
+          viewModel.commitScreenshotRows(
+            drafts.filter { it.included }.map {
+              ScreenshotStop(it.name, it.address, it.postcode, it.trackingId)
+            },
+          )
+        },
+        enabled = selected > 0,
+        modifier = Modifier.weight(1f),
+      ) { Text("Add $selected stops") }
+    }
   }
 }
 
