@@ -126,11 +126,13 @@ fun LabelScannerScreen(
     when (state.phase) {
       ScanPhase.CAMERA -> {
         if (cameraGranted) {
-          CameraView(
-            sessionCount = state.sessionCount,
-            onCapture = { viewModel.process(it) },
-            onPickFromLibrary = { libraryLauncher.launch("image/*") },
-          )
+          Box(Modifier.weight(1f)) {
+            CameraView(
+              sessionCount = state.sessionCount,
+              onCapture = { viewModel.process(it) },
+              onPickFromLibrary = { libraryLauncher.launch("image/*") },
+            )
+          }
         } else {
           Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
             Text("Camera permission is needed to read parcel labels.")
