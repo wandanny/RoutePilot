@@ -20,6 +20,7 @@ import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.domain.AddressCleaner
 import com.local.routepilot.domain.AddResult
 import com.local.routepilot.domain.ScanReadingOrder
+import com.local.routepilot.domain.ScreenshotListParser
 import com.local.routepilot.domain.ScreenshotStop
 import com.local.routepilot.domain.Stop
 import com.local.routepilot.domain.StopSource
@@ -112,7 +113,11 @@ class ScanViewModel(
             }
           }
           val barcodes = com.google.android.gms.tasks.Tasks.await(BarcodeScanning.getClient().process(image))
-          val trackingId = barcodes.firstNotNullOfOrNull { it.rawValue ?: it.displayValue }.orEmpty()
+          val trackingId = barcodes
+            .mapNotNull { it.rawValue ?: it.displayValue }
+            .map { extractAwb(it) }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
           OcrOutcome(
             parsed = LabelParser.parse(textResult.text),
             trackingId = trackingId,
@@ -160,6 +165,11 @@ class ScanViewModel(
         )
       }
     }
+  }
+
+  private fun extractAwb(raw: String): String {
+    val match = Regex("(?i)\\b(?:SPXMY|MY)[A-Z0-9]{8,}\\b").find(raw)
+    return match?.value ?: raw.trim()
   }
 
   private suspend fun readCloud(bitmap: Bitmap): CloudFields? = withContext(Dispatchers.IO) {
@@ -280,6 +290,7 @@ class ScanViewModel(
         }
         val rows = runCatching { cloud.extractList(ImagePreparer.prepare(bitmap, null)) }
           .getOrDefault(emptyList())
+          .filter { ScreenshotListParser.isValidAwb(it.trackingId) }
         if (rows.isEmpty()) failures += 1 else collected.addAll(rows)
       }
       if (collected.isEmpty()) {

@@ -1499,7 +1499,7 @@ struct ScanView: View {
         failures += 1
         continue
       }
-      collected.append(contentsOf: rows)
+      collected.append(contentsOf: rows.filter { ScreenshotListParser.isValidAwb($0.trackingId) })
     }
     busy = false
     screenshotItems = []

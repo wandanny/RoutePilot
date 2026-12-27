@@ -33,6 +33,13 @@ struct ScreenshotStop: Codable, Equatable {
 }
 
 enum ScreenshotListParser {
+  private static let awbPattern = try? NSRegularExpression(pattern: #"(?i)\b(?:SPXMY|MY)[A-Z0-9]{8,}\b"#)
+
+  static func isValidAwb(_ value: String) -> Bool {
+    guard let awbPattern else { return false }
+    return awbPattern.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+  }
+
   static func parse(_ raw: String) -> [ScreenshotStop] {
     let start = raw.firstIndex(of: "[")
     let end = raw.lastIndex(of: "]")

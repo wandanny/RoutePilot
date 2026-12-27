@@ -16,6 +16,9 @@ data class ScreenshotStop(
 
 object ScreenshotListParser {
   private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+  private val awbPattern = Regex("(?i)\\b(?:SPXMY|MY)[A-Z0-9]{8,}\\b")
+
+  fun isValidAwb(value: String): Boolean = awbPattern.containsMatchIn(value)
 
   fun parse(raw: String): List<ScreenshotStop> {
     val start = raw.indexOf('[')

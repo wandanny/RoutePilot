@@ -32,11 +32,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,7 +65,11 @@ import com.local.routepilot.domain.ScreenshotStop
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
-fun LabelScannerScreen(onClose: () -> Unit) {
+fun LabelScannerScreen(
+  onClose: () -> Unit,
+  onOpenStop: (Long) -> Unit = {},
+  onMarkDone: (Long) -> Unit = {},
+) {
   val context = LocalContext.current
   val viewModel: ScanViewModel = koinViewModel()
   val state by viewModel.uiState.collectAsState(ScanUiState())
@@ -137,7 +143,7 @@ fun LabelScannerScreen(onClose: () -> Unit) {
       }
 
       ScanPhase.CONFIRM -> ConfirmScreen(state, viewModel)
-      ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel)
+      ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel, onOpenStop, onMarkDone)
       ScanPhase.ERROR -> ErrorScreen(state, viewModel)
       ScanPhase.SCREENSHOT_REVIEW -> ScreenshotReviewScreen(screenshotRows, viewModel)
     }
@@ -453,17 +459,39 @@ private fun ConfirmScreen(state: ScanUiState, viewModel: ScanViewModel) {
 }
 
 @Composable
-private fun DuplicateScreen(state: ScanUiState, viewModel: ScanViewModel) {
-  AlertDialog(
-    onDismissRequest = { viewModel.backToCamera() },
-    title = { Text("Duplicate tracking ID") },
-    text = {
-      Text("This parcel was already added${state.trackingId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}: " +
-        "${state.duplicate?.label ?: state.duplicate?.address ?: "existing stop"}")
-    },
-    confirmButton = { TextButton(onClick = { viewModel.save() }) { Text("Add anyway") } },
-    dismissButton = { TextButton(onClick = { viewModel.backToCamera() }) { Text("Skip") } },
-  )
+private fun DuplicateScreen(
+  state: ScanUiState,
+  viewModel: ScanViewModel,
+  onOpenStop: (Long) -> Unit,
+  onMarkDone: (Long) -> Unit,
+) {
+  Dialog(onDismissRequest = { viewModel.backToCamera() }) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Duplicate tracking ID", style = MaterialTheme.typography.titleLarge)
+        Text(
+          "This parcel was already added${state.trackingId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}: " +
+            "${state.duplicate?.label ?: state.duplicate?.address ?: "existing stop"}",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        TextButton(onClick = {
+          val id = state.duplicate?.id
+          viewModel.backToCamera()
+          if (id != null) onOpenStop(id)
+        }) { Text("Open existing") }
+        TextButton(onClick = {
+          val id = state.duplicate?.id
+          viewModel.backToCamera()
+          if (id != null) onMarkDone(id)
+        }) { Text("Mark Done") }
+        TextButton(onClick = { viewModel.save() }) { Text("Add anyway") }
+        TextButton(onClick = { viewModel.backToCamera() }) { Text("Skip") }
+      }
+    }
+  }
 }
 
 @Composable

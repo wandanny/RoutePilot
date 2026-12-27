@@ -32,6 +32,14 @@ class ScreenshotListParserTest {
   }
 
   @Test
+  fun recognisesValidAwbs() {
+    org.junit.Assert.assertTrue(ScreenshotListParser.isValidAwb("SPXMY06702991163C"))
+    org.junit.Assert.assertTrue(ScreenshotListParser.isValidAwb("MY06836155404C"))
+    org.junit.Assert.assertFalse(ScreenshotListParser.isValidAwb(""))
+    org.junit.Assert.assertFalse(ScreenshotListParser.isValidAwb("Taman Assam Maju"))
+  }
+
+  @Test
   fun returnsEmptyOnPlainText() {
     assertTrue(ScreenshotListParser.parse("I could not read that screenshot").isEmpty())
   }

@@ -18,6 +18,13 @@ final class ScreenshotListParserTests: XCTestCase {
     XCTAssertEqual(rows[0].name, "Margaret")
   }
 
+  func testRecognisesValidAwbs() {
+    XCTAssertTrue(ScreenshotListParser.isValidAwb("SPXMY06702991163C"))
+    XCTAssertTrue(ScreenshotListParser.isValidAwb("MY06836155404C"))
+    XCTAssertFalse(ScreenshotListParser.isValidAwb(""))
+    XCTAssertFalse(ScreenshotListParser.isValidAwb("Taman Assam Maju"))
+  }
+
   func testIgnoresEmptyRowsAndPlainText() {
     XCTAssertEqual(ScreenshotListParser.parse(#"[{"name":null,"address":null}]"#).count, 0)
     XCTAssertEqual(ScreenshotListParser.parse("No stops found").count, 0)

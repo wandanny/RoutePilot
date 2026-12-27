@@ -134,7 +134,15 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
   }
 
   if (showScanner) {
-    LabelScannerScreen(onClose = { showScanner = false })
+    LabelScannerScreen(
+      onClose = { showScanner = false },
+      onOpenStop = { id ->
+        detailStop = state.stops.firstOrNull { it.id == id }
+      },
+      onMarkDone = { id ->
+        viewModel.complete(id)
+      },
+    )
     return
   }
 
