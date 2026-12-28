@@ -52,6 +52,10 @@ class RouteRepository(private val context: Context) {
     dao.updateCoordinates(id, latitude, longitude, estimated)
   }
 
+  suspend fun clearCoordinates(ids: List<Long>) {
+    if (ids.isNotEmpty()) dao.clearCoordinates(ids)
+  }
+
   suspend fun updateOrder(stops: List<Stop>) {
     dao.updateStops(stops.map { it.toEntity() })
   }

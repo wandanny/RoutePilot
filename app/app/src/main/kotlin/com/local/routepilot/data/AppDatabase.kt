@@ -113,6 +113,9 @@ interface RouteDao {
   @Query("UPDATE stops SET latitude = NULL, longitude = NULL, estimatedCoordinates = 0 WHERE estimatedCoordinates = 1")
   suspend fun clearEstimatedCoordinates()
 
+  @Query("UPDATE stops SET latitude = NULL, longitude = NULL, estimatedCoordinates = 0 WHERE id IN (:ids)")
+  suspend fun clearCoordinates(ids: List<Long>)
+
   @Query("SELECT * FROM geocode_cache WHERE key = :key")
   suspend fun cache(key: String): GeocodeCacheEntity?
 

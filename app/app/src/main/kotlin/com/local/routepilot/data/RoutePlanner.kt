@@ -1,5 +1,6 @@
 package com.local.routepilot.data
 
+import com.local.routepilot.domain.GeoClusterGuard
 import com.local.routepilot.domain.RouteEngine
 import com.local.routepilot.domain.RouteOrderingPolicy
 import com.local.routepilot.domain.Stop
@@ -50,8 +51,16 @@ class RoutePlanner(
       }
     }
 
-    val geocoded = repository.stopsNow(route.id)
+    val initialGeocoded = repository.stopsNow(route.id)
       .filter { it.status == StopStatus.PENDING && it.latitude != null && it.longitude != null }
+    val outliers = GeoClusterGuard.outlierIds(
+      initialGeocoded.associate { it.id to (it.latitude!! to it.longitude!!) },
+    )
+    if (outliers.isNotEmpty()) {
+      repository.clearCoordinates(outliers.toList())
+      unresolved += outliers.size
+    }
+    val geocoded = initialGeocoded.filter { it.id !in outliers }
     if (locked) {
       return@withContext PlanResult(unresolved = unresolved, ordered = geocoded, locked = true)
     }

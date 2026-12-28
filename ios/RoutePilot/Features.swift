@@ -860,6 +860,18 @@ struct ContentView: View {
         geocoded.append((stop: stop, point: (lat, lon)))
       }
     }
+    if geocoded.count >= 3 {
+      let points = Dictionary(uniqueKeysWithValues: geocoded.map { ($0.stop.id, $0.point) })
+      let outliers = GeoClusterGuard.outlierIDs(points)
+      if !outliers.isEmpty {
+        for entry in geocoded where outliers.contains(entry.stop.id) {
+          entry.stop.latitude = nil
+          entry.stop.longitude = nil
+        }
+        geocoded.removeAll { outliers.contains($0.stop.id) }
+        try? context.save()
+      }
+    }
     if !isLocked {
       var ordered = geocoded
       if geocoded.count >= 2 {

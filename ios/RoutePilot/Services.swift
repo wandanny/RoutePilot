@@ -84,6 +84,22 @@ enum ScreenshotListParser {
   }
 }
 
+enum GeoClusterGuard {
+  static let maxDistance: CLLocationDistance = 50_000
+
+  static func outlierIDs(_ points: [String: (Double, Double)]) -> Set<String> {
+    guard points.count >= 3 else { return [] }
+    let latitudes = points.values.map(\.0).sorted()
+    let longitudes = points.values.map(\.1).sorted()
+    let mid = latitudes.count / 2
+    let centre = CLLocation(latitude: latitudes[mid], longitude: longitudes[mid])
+    return Set(points.compactMap { id, point in
+      let candidate = CLLocation(latitude: point.0, longitude: point.1)
+      return candidate.distance(from: centre) > maxDistance ? id : nil
+    })
+  }
+}
+
 enum AddressCleaner {
   static func clean(_ address: String, recipientPostcode: String) -> String {
     var text = address
