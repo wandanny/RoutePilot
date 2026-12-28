@@ -15,6 +15,7 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 - Share a Google Maps link or `geo:` destination into either app; both confirm it as a stop before saving. Both detect duplicate tracking IDs and let you open the existing stop, add anyway, or skip.
 - Choose **Reading order** in AI settings: on-device first or AI first. Both platforms now default to **AI first**, backed by a 20-label accuracy test; on-device stays available as a faster, private option. An explicit "Improve with AI" button rescues a weak label in either mode.
 - Multi-photo import: select a batch from the gallery and every image goes through AI, with one confirm sheet per label and a final count of failures.
+- Duplicate tracking-ID detection is scoped to the active route, so resetting for a new shift doesn't block re-importing the same parcels.
 - **Postcode-aware geocoding**: when an address contains a postcode present in the bundled local index, any online match more than 15 km from that postcode's area is rejected, stopping street-name collisions from placing Taiping stops in another city.
 - **Screenshot import**: select one or more screenshots of a courier delivery list; AI extracts rows with a valid AWB into an editable review list where you untick or fix anything before adding all selected stops. User-initiated only — no background screen reading.
 - **QR match**: scanning an SPX QR/barcode matches the AWB against saved stops and offers Open existing / Mark Done / Skip.

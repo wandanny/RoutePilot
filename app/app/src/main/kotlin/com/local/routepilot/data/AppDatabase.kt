@@ -98,7 +98,10 @@ interface RouteDao {
   @Query("SELECT * FROM stops WHERE id = :id")
   suspend fun stop(id: Long): StopEntity?
 
-  @Query("SELECT * FROM stops WHERE trackingId = :trackingId AND trackingId != '' LIMIT 1")
+  @Query(
+    "SELECT * FROM stops WHERE trackingId = :trackingId AND trackingId != '' " +
+      "AND routeId IN (SELECT id FROM routes WHERE active = 1) LIMIT 1",
+  )
   suspend fun stopByTrackingId(trackingId: String): StopEntity?
 
   @Query("SELECT MAX(orderIndex) FROM stops WHERE routeId = :routeId")

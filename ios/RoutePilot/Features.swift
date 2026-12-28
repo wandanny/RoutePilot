@@ -191,6 +191,7 @@ struct ContentView: View {
     return allStops.filter { $0.route?.id == route.id }
   }
   private var stops: [StopRecord] { routeStops.sorted { $0.orderIndex < $1.orderIndex } }
+  private var activeStops: [StopRecord] { allStops.filter { $0.route?.active == true } }
 
   private func isCleared(_ route: RouteRecord) -> Bool {
     let archivedStops = allStops.filter { $0.route?.id == route.id }
@@ -255,7 +256,7 @@ struct ContentView: View {
           existing = seed
         }
         if existing == nil {
-          existing = DuplicateDetection.existing(for: values.trackingId, in: allStops)
+          existing = DuplicateDetection.existing(for: values.trackingId, in: activeStops)
         }
         if let existing {
           duplicateExisting = existing
@@ -642,7 +643,7 @@ struct ContentView: View {
       message = "Address is required"
       return
     }
-    if !force, let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+    if !force, let existing = DuplicateDetection.existing(for: values.trackingId, in: activeStops) {
       duplicateExisting = existing
       duplicateValues = values
       return
@@ -738,7 +739,7 @@ struct ContentView: View {
       await MainActor.run {
         incomingDraft = incoming
         showShareAdd = true
-        if let existing = DuplicateDetection.existing(for: values.trackingId, in: allStops) {
+        if let existing = DuplicateDetection.existing(for: values.trackingId, in: activeStops) {
           duplicateExisting = existing
           duplicateValues = values
         }
@@ -757,7 +758,7 @@ struct ContentView: View {
         .trimmingCharacters(in: .whitespacesAndNewlines)
       if !trackingId.isEmpty {
         let repeatedInFile = seenTracking.contains { DuplicateDetection.isDuplicate(trackingId, matching: $0) }
-        if repeatedInFile || DuplicateDetection.existing(for: trackingId, in: allStops) != nil {
+        if repeatedInFile || DuplicateDetection.existing(for: trackingId, in: activeStops) != nil {
           skipped += 1
           continue
         }
