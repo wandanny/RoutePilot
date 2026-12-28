@@ -3,7 +3,7 @@ import XCTest
 
 final class RouteOrderingPolicyWindowTests: XCTestCase {
   private func makeStop(id: String, start: String = "", end: String = "", priority: Int = 0) -> StopRecord {
-    return StopRecord(id: id, address: "Stop \(id)", windowStart: start, windowEnd: end, priority: priority)
+    return StopRecord(id: id, address: "Stop \(id)", priority: priority, windowStart: start, windowEnd: end)
   }
 
   func testPrioritisesHigherPriorityStopWithEqualTravel() {
