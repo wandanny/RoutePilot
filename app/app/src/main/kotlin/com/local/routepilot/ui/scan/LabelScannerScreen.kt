@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,7 +108,7 @@ fun LabelScannerScreen(
     }
   }
 
-  Column(Modifier.fillMaxSize().padding(16.dp)) {
+  Column(Modifier.fillMaxSize().padding(16.dp).navigationBarsPadding()) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       Text("Scan label", style = MaterialTheme.typography.headlineSmall)
       TextButton(
@@ -131,6 +132,7 @@ fun LabelScannerScreen(
               sessionCount = state.sessionCount,
               onCapture = { viewModel.process(it) },
               onPickFromLibrary = { libraryLauncher.launch("image/*") },
+              onPickScreenshots = { screenshotLauncher.launch("image/*") },
             )
           }
         } else {
@@ -148,13 +150,6 @@ fun LabelScannerScreen(
       ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel, onOpenStop, onMarkDone)
       ScanPhase.ERROR -> ErrorScreen(state, viewModel)
       ScanPhase.SCREENSHOT_REVIEW -> ScreenshotReviewScreen(screenshotRows, viewModel)
-    }
-
-    if (state.phase == ScanPhase.CAMERA && cameraGranted) {
-      OutlinedButton(
-        onClick = { screenshotLauncher.launch("image/*") },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-      ) { Text("Import list screenshot") }
     }
 
     if (state.busy || state.cloudBusy) {
@@ -343,7 +338,12 @@ private fun AiSettingsDialog(configured: Boolean, onDismiss: () -> Unit, onSave:
 }
 
 @Composable
-private fun CameraView(sessionCount: Int, onCapture: (Bitmap) -> Unit, onPickFromLibrary: () -> Unit) {
+private fun CameraView(
+  sessionCount: Int,
+  onCapture: (Bitmap) -> Unit,
+  onPickFromLibrary: () -> Unit,
+  onPickScreenshots: () -> Unit,
+) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val controller = remember {
@@ -411,6 +411,10 @@ private fun CameraView(sessionCount: Int, onCapture: (Bitmap) -> Unit, onPickFro
           modifier = Modifier.semantics { contentDescription = "Choose label photo from gallery" },
         ) { Text("From gallery", color = Color.White) }
       }
+      OutlinedButton(
+        onClick = onPickScreenshots,
+        modifier = Modifier.semantics { contentDescription = "Import list screenshot" },
+      ) { Text("Import list screenshot", color = Color.White) }
     }
   }
 }

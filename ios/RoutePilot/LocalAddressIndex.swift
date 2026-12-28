@@ -34,6 +34,14 @@ final class LocalAddressIndex {
 
   var count: Int { entries.count }
 
+  func postcodeCentroid(_ postcode: String) -> (Double, Double)? {
+    loadIfNeeded()
+    let matches = entries.filter { $0.p == postcode && $0.y != 0 && $0.x != 0 }
+    guard !matches.isEmpty else { return nil }
+    return (matches.map(\.y).reduce(0, +) / Double(matches.count),
+            matches.map(\.x).reduce(0, +) / Double(matches.count))
+  }
+
   func lookup(_ address: String) -> (Double, Double)? {
     loadIfNeeded()
     let key = AddressNormalizer.key(address)

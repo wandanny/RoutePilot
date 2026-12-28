@@ -56,6 +56,14 @@ class LocalAddressIndex(private val context: Context) {
   }
 
   @Synchronized
+  fun postcodeCentroid(postcode: String): Pair<Double, Double>? {
+    loadIfNeeded()
+    val matches = entries.filter { it.p == postcode && it.y != 0.0 && it.x != 0.0 }
+    if (matches.isEmpty()) return null
+    return matches.map { it.y }.average() to matches.map { it.x }.average()
+  }
+
+  @Synchronized
   fun lookup(address: String): Pair<Double, Double>? {
     loadIfNeeded()
     val key = AddressNormalizer.key(address)

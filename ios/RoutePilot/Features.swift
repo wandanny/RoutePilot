@@ -819,7 +819,9 @@ struct ContentView: View {
 
   private func resolvePoint(for address: String, origin: (Double, Double)?) async -> ((Double, Double), String)? {
     let key = AddressNormalizer.key(address)
-    if let cached = cacheEntries.first(where: { $0.key == key }) {
+    if let cached = cacheEntries.first(where: { $0.key == key }),
+       Geocoder.acceptable(address, latitude: cached.latitude, longitude: cached.longitude,
+                           restrictToArea: restrictArea, origin: origin) {
       return ((cached.latitude, cached.longitude), cached.source)
     }
     if let local = LocalAddressIndex.shared.lookup(address) {

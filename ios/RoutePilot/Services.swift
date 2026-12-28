@@ -476,6 +476,7 @@ enum LucifClient {
 
 enum AddressSupport {
   static let maxAreaDistance: CLLocationDistance = 50_000
+  static let maxPostcodeDistance: CLLocationDistance = 15_000
 
   static func isPlausible(latitude: Double, longitude: Double, near origin: (Double, Double)?) -> Bool {
     guard let origin else { return true }
@@ -549,9 +550,22 @@ enum Nominatim {
 }
 
 enum Geocoder {
+  static func acceptable(_ address: String, latitude: Double, longitude: Double, restrictToArea: Bool, origin: (Double, Double)?) -> Bool {
+    if restrictToArea, !AddressSupport.isPlausible(latitude: latitude, longitude: longitude, near: origin) {
+      return false
+    }
+    if let postcode = AddressNormalizer.postcode(address),
+       let centroid = LocalAddressIndex.shared.postcodeCentroid(postcode) {
+      let point = CLLocation(latitude: latitude, longitude: longitude)
+      let centre = CLLocation(latitude: centroid.0, longitude: centroid.1)
+      if point.distance(from: centre) > AddressSupport.maxPostcodeDistance { return false }
+    }
+    return true
+  }
+
   static func resolve(_ address: String, restrictToArea: Bool, origin: (Double, Double)?) async -> (Double, Double)? {
     let acceptable: (Double, Double) -> Bool = { lat, lon in
-      !restrictToArea || AddressSupport.isPlausible(latitude: lat, longitude: lon, near: origin)
+      self.acceptable(address, latitude: lat, longitude: lon, restrictToArea: restrictToArea, origin: origin)
     }
     if let point = await TomTomClient.geocode(address, restrictToArea: restrictToArea, origin: origin),
        acceptable(point.0, point.1) { return point }

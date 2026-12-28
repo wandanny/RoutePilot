@@ -1,4 +1,4 @@
-# RoutePilot for iPhone (SwiftUI) — v2.3.0 (build 14)
+# RoutePilot for iPhone (SwiftUI) — v2.3.1 (build 15)
 
 A native iOS rebuild of the Android courier route helper. It is **not** an APK wrapper. It is signed and sideloaded with a free Apple ID — no paid Apple Developer Program.
 
@@ -22,11 +22,12 @@ No Mac is needed on your side. The Windows development machine cannot compile Sw
 4. In AltStore, **Install from URL** with the GitHub release URL, or share the IPA from Files.
 5. Free certificates expire after **7 days**. Keep AltServer running and use **Refresh All** in AltStore at least once a week.
 
-## Included in v2.3.0 (build 14)
+## Included in v2.3.1 (build 15)
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
 - AI-first label reading via lucif.ai with automatic on-device Apple Vision fallback, editable confirmation and a source badge. Reading order can be changed to on-device first in AI settings; both v2.2.1 defaults are AI first, backed by a 20-label accuracy test.
 - Multi-photo import: select any number of label photos from the library; every image is read by AI, confirmed one at a time, and failed images are skipped with a final count.
+- Postcode-aware geocoding: online and cached matches more than 15 km from a known recipient postcode centroid are rejected.
 - User-initiated list screenshot import: select one or more screenshots of a delivery list; lucif extracts rows into an editable review list with include toggles before adding. No accessibility service or background screen reading.
 - Address cleanup on new stops strips AWB codes, section headers and postcodes that do not match the recipient block, keeping the original raw text.
 - Local-first geocoding: bundled 5,944-entry OSM address index, then an optional TomTom key, then Apple `CLGeocoder` / Nominatim. No AI-estimated coordinates.

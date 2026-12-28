@@ -36,7 +36,7 @@ class GeocodingService(private val repository: RouteRepository, private val cont
   ): Pair<Double, Double>? {
     val key = AddressNormalizer.key(address)
     if (key.isNotEmpty()) {
-      repository.cachedPoint(key)?.let { return it }
+      repository.cachedPoint(key)?.let { if (plausible(it, origin, restrict, address)) return it }
     }
 
     val localPoint = local.lookup(address)
@@ -46,30 +46,43 @@ class GeocodingService(private val repository: RouteRepository, private val cont
     }
 
     val tomTomPoint = tomtom.geocode(address, restrict, origin)
-    if (tomTomPoint != null && plausible(tomTomPoint, origin, restrict)) {
+    if (tomTomPoint != null && plausible(tomTomPoint, origin, restrict, address)) {
       if (key.isNotEmpty()) repository.saveCache(key, tomTomPoint.first, tomTomPoint.second, "TomTom")
       return tomTomPoint
     }
 
     val devicePoint = deviceGeocode(address)
-    if (devicePoint != null && plausible(devicePoint, origin, restrict)) {
+    if (devicePoint != null && plausible(devicePoint, origin, restrict, address)) {
       if (key.isNotEmpty()) repository.saveCache(key, devicePoint.first, devicePoint.second, "Android Geocoder")
       return devicePoint
     }
 
     val nominatimPoint = nominatim(address)
-    if (nominatimPoint != null && plausible(nominatimPoint, origin, restrict)) {
+    if (nominatimPoint != null && plausible(nominatimPoint, origin, restrict, address)) {
       if (key.isNotEmpty()) repository.saveCache(key, nominatimPoint.first, nominatimPoint.second, "Nominatim")
       return nominatimPoint
     }
     return null
   }
 
-  private fun plausible(point: Pair<Double, Double>, origin: Pair<Double, Double>?, restrict: Boolean): Boolean {
-    if (!restrict || origin == null) return true
+  private fun plausible(
+    point: Pair<Double, Double>,
+    origin: Pair<Double, Double>?,
+    restrict: Boolean,
+    address: String,
+  ): Boolean {
     val distance = FloatArray(1)
-    Location.distanceBetween(origin.first, origin.second, point.first, point.second, distance)
-    return distance[0] <= MAX_AREA_DISTANCE_M
+    if (restrict && origin != null) {
+      Location.distanceBetween(origin.first, origin.second, point.first, point.second, distance)
+      if (distance[0] > MAX_AREA_DISTANCE_M) return false
+    }
+    val postcode = AddressNormalizer.postcode(address)
+    val centroid = postcode?.let { local.postcodeCentroid(it) }
+    if (centroid != null) {
+      Location.distanceBetween(centroid.first, centroid.second, point.first, point.second, distance)
+      if (distance[0] > MAX_POSTCODE_DISTANCE_M) return false
+    }
+    return true
   }
 
   private suspend fun deviceGeocode(address: String): Pair<Double, Double>? {
@@ -124,6 +137,7 @@ class GeocodingService(private val repository: RouteRepository, private val cont
 
   companion object {
     private const val MAX_AREA_DISTANCE_M = 50_000f
+    private const val MAX_POSTCODE_DISTANCE_M = 15_000f
     private val JSON = Json { ignoreUnknownKeys = true }
   }
 }
