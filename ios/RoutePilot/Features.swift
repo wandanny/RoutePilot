@@ -2088,6 +2088,7 @@ struct StopDetailSheet: View {
 
 struct MapScreen: View {
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.modelContext) private var context
   let stops: [StopRecord]
   @State private var route: RoutePath?
   @State private var recenter = false
@@ -2099,7 +2100,7 @@ struct MapScreen: View {
         route: route,
         recenter: recenter,
         onMove: { id, lat, lon in
-          if let stop = allStops.first(where: { $0.id == id }) {
+          if let stop = stops.first(where: { $0.id == id }) {
             stop.latitude = lat
             stop.longitude = lon
             try? context.save()
