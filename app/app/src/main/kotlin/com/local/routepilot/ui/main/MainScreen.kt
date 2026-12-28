@@ -288,10 +288,15 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
   }
 
   if (showBatch) {
+    val originOverride by viewModel.originOverride.collectAsState("")
     BatchSheet(
       batches = viewModel.mapBatches,
+      pendingStops = state.stops.filter { it.status == StopStatus.PENDING },
       batchIndex = batchIndex,
       isLocked = isLocked,
+      originOverride = originOverride,
+      onOriginChange = { viewModel.setOriginOverride(it) },
+      onMoveStop = { index, delta -> viewModel.moveBatchStop(index, delta) },
       onOpen = { viewModel.openBatch(it) },
       onNext = { viewModel.nextBatch() },
       onClose = { showBatch = false },

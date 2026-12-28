@@ -47,6 +47,7 @@ data class ScanUiState(
   val sessionCount: Int = 0,
   val message: String? = null,
   val busy: Boolean = false,
+  val progress: String = "",
   val cloudBusy: Boolean = false,
   val cloudCount: Int = 0,
   val showConsent: Boolean = false,
@@ -223,6 +224,10 @@ class ScanViewModel(
   }
 
   private fun processNextBatchItem() {
+    _uiState.value = _uiState.value.copy(
+      busy = batchQueue.isNotEmpty(),
+      progress = if (batchQueue.isNotEmpty()) "Reading ${batchFailures + 1}…" else "",
+    )
     val uri = batchQueue.firstOrNull()
     if (uri == null) {
       val failures = batchFailures
@@ -278,7 +283,8 @@ class ScanViewModel(
     viewModelScope.launch {
       val collected = mutableListOf<ScreenshotStop>()
       var failures = 0
-      for (uri in uris) {
+      for ((index, uri) in uris.withIndex()) {
+        _uiState.value = _uiState.value.copy(busy = true, progress = "Reading ${index + 1} of ${uris.size}")
         val bitmap = withContext(Dispatchers.IO) {
           runCatching {
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -296,6 +302,7 @@ class ScanViewModel(
       if (collected.isEmpty()) {
         _uiState.value = _uiState.value.copy(
           phase = ScanPhase.CAMERA,
+          progress = "",
           message = if (failures == 0) "No stops found in the screenshots" else "Could not read the screenshots",
         )
         return@launch
@@ -304,6 +311,7 @@ class ScanViewModel(
       _sourceLabel.value = "Read by AI"
       _uiState.value = ScanUiState(
         phase = ScanPhase.SCREENSHOT_REVIEW,
+        progress = "",
         sessionCount = _uiState.value.sessionCount,
         cloudCount = _uiState.value.cloudCount + collected.size,
         keyConfigured = true,

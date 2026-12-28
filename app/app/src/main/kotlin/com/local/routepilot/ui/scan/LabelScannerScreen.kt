@@ -154,10 +154,12 @@ fun LabelScannerScreen(
 
     if (state.busy || state.cloudBusy) {
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (reduceMotion) {
-          Text("Reading label…", modifier = Modifier.semantics { contentDescription = "Reading label" })
-        } else {
-          CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Reading label" })
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          if (!reduceMotion) {
+            CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Reading label" })
+          }
+          val status = state.progress.ifBlank { "Reading label…" }
+          Text(status, modifier = Modifier.semantics { contentDescription = status })
         }
       }
     }

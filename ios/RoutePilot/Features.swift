@@ -133,6 +133,7 @@ struct ContentView: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var scenePhase
   @AppStorage("routepilot.restrict_area") private var restrictArea = false
+  @State private var originOverride = ""
   @Query private var allRoutes: [RouteRecord]
   @Query private var allStops: [StopRecord]
   @Query private var cacheEntries: [GeocodeCacheEntry]
@@ -374,8 +375,11 @@ struct ContentView: View {
     .sheet(isPresented: $showMapsBatch) {
       MapsBatchSheet(
         batches: mapBatches,
+        pendingStops: stops.filter { $0.status == .pending },
         index: $batchIndex,
         isLocked: isLocked,
+        originOverride: $originOverride,
+        onMoveStop: { moveBatchStop($0, $1) },
         onOpen: { openMapsBatch(at: $0) },
         onClose: { showMapsBatch = false }
       )
@@ -882,9 +886,15 @@ struct ContentView: View {
         if matrix == nil {
           matrix = await Osrm.table(origin: origin ?? geocoded[0].point, stops: geocoded.map(\.point))
         }
+        let now = Date()
+        let calendar = Calendar.current
+        let startMinute = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
         if let matrix,
-           let solverOrder = RouteOrderingPolicy.reorderedIndices(
-             matrix: matrix, stopCount: geocoded.count, locked: isLocked
+           let solverOrder = RouteOrderingPolicy.reorderedIndicesWithWindows(
+             matrix: matrix,
+             stops: geocoded.map(\.stop),
+             locked: isLocked,
+             startMinute: startMinute
            ) {
           ordered = solverOrder.compactMap { candidate in
             candidate > 0 && candidate <= geocoded.count ? geocoded[candidate - 1] : nil
@@ -910,10 +920,17 @@ struct ContentView: View {
     let origin = LocationProvider.shared.current()
     let place: (StopRecord) -> String = { stop in
       if let lat = stop.latitude, let lon = stop.longitude { return "\(lat),\(lon)" }
-      return stop.address
+      let trimmed = stop.address.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.range(of: #"\b\d{5}\b"#, options: .regularExpression) != nil { return trimmed }
+      return "\(trimmed), 34000"
     }
     var query = [URLQueryItem(name: "api", value: "1")]
-    if let origin { query.append(URLQueryItem(name: "origin", value: "\(origin.0),\(origin.1)")) }
+    let overrideOrigin = originOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !overrideOrigin.isEmpty {
+      query.append(URLQueryItem(name: "origin", value: overrideOrigin))
+    } else if let origin {
+      query.append(URLQueryItem(name: "origin", value: "\(origin.0),\(origin.1)"))
+    }
     query.append(URLQueryItem(name: "destination", value: place(batch[batch.count - 1])))
     if batch.count > 1 {
       query.append(URLQueryItem(name: "waypoints", value: batch.dropLast().map(place).joined(separator: "|")))
@@ -922,6 +939,18 @@ struct ContentView: View {
     query.append(URLQueryItem(name: "dir_action", value: "navigate"))
     components.queryItems = query
     if let url = components.url { UIApplication.shared.open(url) }
+  }
+
+  private func moveBatchStop(_ pendingIndex: Int, _ delta: Int) {
+    let pending = stops.filter { $0.status == .pending }
+    guard pending.indices.contains(pendingIndex),
+          pending.indices.contains(pendingIndex + delta) else { return }
+    let first = pending[pendingIndex]
+    let second = pending[pendingIndex + delta]
+    let firstOrder = first.orderIndex
+    first.orderIndex = second.orderIndex
+    second.orderIndex = firstOrder
+    try? context.save()
   }
 
   private func resetRoute() {
@@ -1193,8 +1222,11 @@ struct MapsBatchSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
   let batches: [[StopRecord]]
+  let pendingStops: [StopRecord]
   @Binding var index: Int
   let isLocked: Bool
+  @Binding var originOverride: String
+  let onMoveStop: (Int, Int) -> Void
   let onOpen: (Int) -> Void
   let onClose: () -> Void
 
@@ -1211,8 +1243,16 @@ struct MapsBatchSheet: View {
           Text("\(batches.count) batches of up to 9 stops. Open each batch in turn.")
             .font(.system(size: 16))
             .foregroundStyle(RP.secondary(scheme))
+          if index == 0 {
+            TextField("Start from (blank = current GPS)", text: $originOverride)
+              .font(.system(size: 16))
+              .padding(.horizontal, 12)
+              .padding(.vertical, 10)
+              .background(RP.surface(scheme))
+              .clipShape(RoundedRectangle(cornerRadius: RP.Space.inputRadius))
+          }
           if isLocked {
-            Text("Order locked — batches follow the saved route order.")
+            Text("Order locked — manual ↑/↓ still works here.")
               .font(.system(size: 14, weight: .semibold))
               .foregroundStyle(RP.accentText(scheme))
           }
@@ -1227,9 +1267,30 @@ struct MapsBatchSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
           }
-          Text("Batch \(index + 1) contains \(current.count) stops.")
-            .font(.system(size: 14))
-            .foregroundStyle(RP.secondary(scheme))
+          ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+              ForEach(current.indices, id: \.self) { local in
+                let global = batches.prefix(index).reduce(0) { $0 + $1.count } + local
+                HStack {
+                  Text("\(global + 1). \(current[local].label.isEmpty ? current[local].address : current[local].label)")
+                    .font(.system(size: 14))
+                    .lineLimit(2)
+                  Spacer()
+                  Button("↑") { onMoveStop(global, -1) }
+                    .disabled(global == 0)
+                  Button("↓") { onMoveStop(global, 1) }
+                    .disabled(global >= pendingStops.count - 1)
+                }
+              }
+            }
+          }
+          .frame(maxHeight: 280)
+          let unresolved = current.filter { $0.latitude == nil || $0.longitude == nil }.count
+          if unresolved > 0 {
+            Text("\(unresolved) stop(s) have no pin; 34000 is appended so Maps can locate them.")
+              .font(.system(size: 12))
+              .foregroundStyle(RP.secondary(scheme))
+          }
           PrimaryButton(title: "Open batch \(index + 1)") { onOpen(index) }
           if index < batches.count - 1 {
             SecondaryButton(title: "Next batch") { index += 1 }
@@ -1359,6 +1420,7 @@ struct ScanView: View {
   @State private var screenshotItems: [PhotosPickerItem] = []
   @State private var screenshotReview: [ScreenshotStop] = []
   @State private var showScreenshotReview = false
+  @State private var progressText = ""
   let onSave: (StopFormValues) -> Void
   let onMessage: (String) -> Void
   let onConsent: () -> Void
@@ -1427,7 +1489,14 @@ struct ScanView: View {
           }
           Button("AI settings") { showSettings = true }
             .font(.system(size: 14)).foregroundStyle(RP.accentText(scheme))
-          if busy { ProgressView() }
+          if busy {
+            VStack(spacing: 8) {
+              ProgressView()
+              if !progressText.isEmpty {
+                Text(progressText).font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
+              }
+            }
+          }
         }
         .padding(RP.Space.lg)
       }
@@ -1507,7 +1576,8 @@ struct ScanView: View {
     busy = true
     var collected: [ScreenshotStop] = []
     var failures = 0
-    for item in items {
+    for (index, item) in items.enumerated() {
+      await MainActor.run { progressText = "Reading \(index + 1) of \(items.count)" }
       guard let data = try? await item.loadTransferable(type: Data.self),
             let image = UIImage(data: data),
             let rows = try? await LucifClient.stops(fromScreenshot: image) else {
@@ -1517,6 +1587,7 @@ struct ScanView: View {
       collected.append(contentsOf: rows.filter { ScreenshotListParser.isValidAwb($0.trackingId) })
     }
     busy = false
+    progressText = ""
     screenshotItems = []
     if collected.isEmpty {
       onMessage(failures == 0 ? "No stops found in the screenshots" : "Could not read the screenshots")
@@ -1534,13 +1605,15 @@ struct ScanView: View {
       return
     }
     var images: [UIImage] = []
-    for item in items {
+    for (index, item) in items.enumerated() {
+      await MainActor.run { progressText = "Loading \(index + 1) of \(items.count)" }
       if let data = try? await item.loadTransferable(type: Data.self),
          let loaded = UIImage(data: data) {
         images.append(loaded)
       }
     }
     await MainActor.run {
+      progressText = ""
       photoItems = []
       guard !images.isEmpty else {
         onMessage("No photos could be loaded")
@@ -1562,6 +1635,7 @@ struct ScanView: View {
       batchQueue = []
       image = nil
       busy = false
+      progressText = ""
       onMessage(failures == 0 ? "Batch complete" : "Batch complete — \(failures) failed")
       return
     }
@@ -2020,7 +2094,18 @@ struct MapScreen: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      MapViewRepresentable(stops: stops, route: route, recenter: recenter)
+      MapViewRepresentable(
+        stops: stops,
+        route: route,
+        recenter: recenter,
+        onMove: { id, lat, lon in
+          if let stop = allStops.first(where: { $0.id == id }) {
+            stop.latitude = lat
+            stop.longitude = lon
+            try? context.save()
+          }
+        },
+      )
         .ignoresSafeArea(edges: [.top, .horizontal])
       VStack(spacing: 10) {
         HStack(spacing: 16) {
@@ -2062,10 +2147,23 @@ struct MapScreen: View {
   }
 }
 
+private final class StopAnnotation: NSObject, MKAnnotation {
+  let stopId: String
+  var coordinate: CLLocationCoordinate2D
+  var title: String?
+
+  init(stopId: String, coordinate: CLLocationCoordinate2D, title: String) {
+    self.stopId = stopId
+    self.coordinate = coordinate
+    self.title = title
+  }
+}
+
 struct MapViewRepresentable: UIViewRepresentable {
   let stops: [StopRecord]
   let route: RoutePath?
   let recenter: Bool
+  let onMove: (String, Double, Double) -> Void
 
   func makeUIView(context: Context) -> MKMapView {
     let map = MKMapView()
@@ -2079,9 +2177,11 @@ struct MapViewRepresentable: UIViewRepresentable {
     map.removeOverlays(map.overlays)
     for (index, stop) in stops.enumerated() {
       guard let lat = stop.latitude, let lon = stop.longitude else { continue }
-      let annotation = MKPointAnnotation()
-      annotation.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-      annotation.title = "\(index + 1). \(stop.label.isEmpty ? stop.address : stop.label)"
+      let annotation = StopAnnotation(
+        stopId: stop.id,
+        coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+        title: "\(index + 1). \(stop.label.isEmpty ? stop.address : stop.label)",
+      )
       map.addAnnotation(annotation)
     }
     if let route, route.points.count >= 2 {
@@ -2098,9 +2198,28 @@ struct MapViewRepresentable: UIViewRepresentable {
     }
   }
 
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeCoordinator() -> Coordinator { Coordinator(onMove: onMove) }
 
   final class Coordinator: NSObject, MKMapViewDelegate {
+    let onMove: (String, Double, Double) -> Void
+    init(onMove: @escaping (String, Double, Double) -> Void) { self.onMove = onMove }
+
+    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+      guard let stopAnnotation = annotation as? StopAnnotation else { return nil }
+      let view = MKPinAnnotationView(annotation: annotation, reuseIdentifier: "StopPin")
+      view.canShowCallout = true
+      view.isDraggable = true
+      view.pinTintColor = UIColor(red: 0.76, green: 0.25, blue: 0.05, alpha: 1)
+      _ = stopAnnotation
+      return view
+    }
+
+    func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView,
+                 didChange newState: MKAnnotationView.DragState, fromOldState oldState: MKAnnotationView.DragState) {
+      guard newState == .ending, let stop = view.annotation as? StopAnnotation else { return }
+      onMove(stop.stopId, stop.coordinate.latitude, stop.coordinate.longitude)
+    }
+
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
       if let polyline = overlay as? MKPolyline {
         let renderer = MKPolylineRenderer(polyline: polyline)

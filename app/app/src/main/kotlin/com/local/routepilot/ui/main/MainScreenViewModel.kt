@@ -85,6 +85,7 @@ class MainScreenViewModel(
   private val _plan = MutableStateFlow(PlanState())
   private val _sourceLabel = MutableStateFlow("")
   private val _batchIndex = MutableStateFlow(0)
+  private val _originOverride = MutableStateFlow("")
   private val _incoming = MutableStateFlow<IncomingState?>(null)
   private val _hasPurgedStops = MutableStateFlow(false)
   private var appContext: Context? = null
@@ -93,6 +94,7 @@ class MainScreenViewModel(
 
   val sourceLabel: StateFlow<String> = _sourceLabel.asStateFlow()
   val batchIndex: StateFlow<Int> = _batchIndex.asStateFlow()
+  val originOverride: StateFlow<String> = _originOverride.asStateFlow()
   val incoming: StateFlow<IncomingState?> = _incoming.asStateFlow()
   val hasPurgedStops: StateFlow<Boolean> = _hasPurgedStops.asStateFlow()
 
@@ -546,7 +548,9 @@ class MainScreenViewModel(
     val context = appContext ?: return
     val batch = batches[index]
     val originText = if (index == 0) {
-      origin.value?.let { "${it.first},${it.second}" } ?: place(batch.first())
+      _originOverride.value.trim().ifBlank {
+        origin.value?.let { "${it.first},${it.second}" } ?: place(batch.first())
+      }
     } else {
       place(batches[index - 1].last())
     }
@@ -559,6 +563,26 @@ class MainScreenViewModel(
   fun nextBatch() {
     val next = _batchIndex.value + 1
     if (next < mapBatches.size) _batchIndex.value = next
+  }
+
+  fun setOriginOverride(value: String) {
+    _originOverride.value = value
+  }
+
+  fun moveBatchStop(pendingIndex: Int, delta: Int) {
+    viewModelScope.launch {
+      val route = repository.activeRoute.first() ?: return@launch
+      val all = repository.stopsNow(route.id).toMutableList()
+      val pendingIndices = all.withIndex()
+        .filter { it.value.status == StopStatus.PENDING }
+        .map { it.index }
+      val target = pendingIndices.getOrNull(pendingIndex) ?: return@launch
+      val swapWith = pendingIndices.getOrNull(pendingIndex + delta) ?: return@launch
+      val tmp = all[target]
+      all[target] = all[swapWith]
+      all[swapWith] = tmp
+      repository.updateOrder(all.mapIndexed { index, stop -> stop.copy(orderIndex = index) })
+    }
   }
 
   private fun place(stop: Stop): String =

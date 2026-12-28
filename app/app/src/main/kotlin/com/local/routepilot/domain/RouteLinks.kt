@@ -14,7 +14,8 @@ object RouteLinks {
       if (stop.latitude != null && stop.longitude != null) {
         "${stop.latitude},${stop.longitude}"
       } else {
-        stop.address
+        val trimmed = stop.address.trim()
+        if (Regex("\\b\\d{5}\\b").containsMatchIn(trimmed)) trimmed else "$trimmed, 34000"
       }
     }
     val waypoints = stops.dropLast(1).joinToString("%7C") { encoded(place(it)) }

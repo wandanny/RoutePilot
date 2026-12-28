@@ -1,4 +1,4 @@
-# RoutePilot iOS — Design System (v2.3.1, build 15)
+# RoutePilot iOS — Design System (v2.4.0, build 16)
 
 ## Design read
 

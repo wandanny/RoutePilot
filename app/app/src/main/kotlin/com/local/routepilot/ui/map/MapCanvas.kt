@@ -130,6 +130,14 @@ private fun updateMap(
           onMarkerClick?.invoke(stop)
           true
         }
+        isDraggable = true
+        setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+          override fun onMarkerDragStart(marker: Marker) = Unit
+          override fun onMarkerDrag(marker: Marker) = Unit
+          override fun onMarkerDragEnd(marker: Marker) {
+            viewModel.moveStop(stop.id, marker.position.latitude, marker.position.longitude)
+          }
+        })
       },
     )
   }

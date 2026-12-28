@@ -731,6 +731,65 @@ enum Osrm {
 }
 
 enum RouteOrderingPolicy {
+  static func minuteOfDay(_ value: String) -> Int? {
+    let parts = value.components(separatedBy: ":")
+    guard parts.count == 2, let hour = Int(parts[0]), let minute = Int(parts[1]),
+          (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+    return hour * 60 + minute
+  }
+
+  static func reorderedIndicesWithWindows(
+    matrix: [[Double]],
+    stops: [StopRecord],
+    locked: Bool,
+    startMinute: Int,
+  ) -> [Int]? {
+    guard !locked, !stops.isEmpty else { return nil }
+    let count = stops.count
+    func travelMinutes(_ from: Int, _ to: Int) -> Double {
+      guard matrix.indices.contains(from), matrix[from].indices.contains(to) else { return 600 }
+      return min(600, max(0, matrix[from][to] / 60.0))
+    }
+    func penalty(_ arrival: Int, _ stop: StopRecord) -> Double {
+      guard let start = minuteOfDay(stop.windowStart) else { return 0 }
+      let end = minuteOfDay(stop.windowEnd) ?? (start + 60)
+      if arrival < start { return Double(start - arrival) * 0.3 }
+      if arrival > end { return 120 + Double(arrival - end) * 3 }
+      return 0
+    }
+    var best: [Int] = []
+    var bestCost = Double.greatestFiniteMagnitude
+    for last in 1...count {
+      var remaining = Array(1...count).filter { $0 != last }
+      var order: [Int] = []
+      var at = 0
+      var clock = Double(startMinute)
+      var cost = 0.0
+      while !remaining.isEmpty {
+        guard let next = remaining.min(by: { a, b in
+          let legA = travelMinutes(at, a)
+          let legB = travelMinutes(at, b)
+          let bonusA = min(60, Double(stops[a - 1].priority) * 10)
+          let bonusB = min(60, Double(stops[b - 1].priority) * 10)
+          return legA + penalty(Int(clock + legA), stops[a - 1]) - bonusA <
+                 legB + penalty(Int(clock + legB), stops[b - 1]) - bonusB
+        }) else { break }
+        let leg = travelMinutes(at, next)
+        let bonus = min(60, Double(stops[next - 1].priority) * 10)
+        cost += leg + penalty(Int(clock + leg), stops[next - 1]) - bonus
+        clock += leg + 2
+        order.append(next)
+        remaining.removeAll { $0 == next }
+        at = next
+      }
+      let lastLeg = travelMinutes(at, last)
+      cost += lastLeg + penalty(Int(clock + lastLeg), stops[last - 1])
+      order.append(last)
+      if cost < bestCost { bestCost = cost; best = order }
+    }
+    return best
+  }
+
   static func reorderedIndices(matrix: [[Double]], stopCount: Int, locked: Bool) -> [Int]? {
     guard !locked, stopCount > 0 else { return nil }
     return RouteSolver.order(matrix: matrix, stopCount: stopCount)

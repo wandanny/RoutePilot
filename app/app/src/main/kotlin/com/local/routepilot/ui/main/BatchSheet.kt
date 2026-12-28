@@ -4,12 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,20 +29,27 @@ import com.local.routepilot.domain.Stop
 @Composable
 fun BatchSheet(
   batches: List<List<Stop>>,
+  pendingStops: List<Stop>,
   batchIndex: Int,
   isLocked: Boolean,
+  originOverride: String,
+  onOriginChange: (String) -> Unit,
+  onMoveStop: (Int, Int) -> Unit,
   onOpen: (Int) -> Unit,
   onNext: () -> Unit,
   onClose: () -> Unit,
 ) {
   Dialog(onDismissRequest = onClose) {
     Surface(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier.fillMaxWidth().heightIn(max = 680.dp),
       shape = RoundedCornerShape(20.dp),
       color = MaterialTheme.colorScheme.surface,
       tonalElevation = 2.dp,
     ) {
-      Column(Modifier.fillMaxWidth().padding(24.dp)) {
+      Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Row(
           Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -52,27 +63,33 @@ fun BatchSheet(
         }
         if (batchIndex in batches.indices) {
           val current = batches[batchIndex]
+          val offset = batches.take(batchIndex).sumOf { it.size }
           Text(
             "BATCH ${batchIndex + 1} OF ${batches.size}",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 16.dp),
           )
-          Text("Open in Google Maps", style = MaterialTheme.typography.titleLarge)
-          Text(
-            "${batches.size} batches of up to 9 stops. Open each batch in turn.",
+          Text("${batches.size} batches of up to 9 stops. Open each batch in turn.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+          if (batchIndex == 0) {
+            OutlinedTextField(
+              originOverride,
+              onOriginChange,
+              label = { Text("Start from (blank = current GPS)") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
           if (isLocked) {
             Text(
-              "Order locked — batches follow the saved route order.",
+              "Order locked — manual ↑/↓ still works here.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.primary,
             )
           }
           Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             batches.forEachIndexed { index, batch ->
@@ -86,17 +103,43 @@ fun BatchSheet(
               )
             }
           }
-          Text(
-            "Batch ${batchIndex + 1} contains ${current.size} stops.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 12.dp),
-          )
+          current.forEachIndexed { localIndex, stop ->
+            val globalIndex = offset + localIndex
+            Row(
+              Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                "${globalIndex + 1}. ${stop.label.ifBlank { stop.address }}",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              TextButton(
+                onClick = { onMoveStop(globalIndex, -1) },
+                enabled = globalIndex > 0,
+                modifier = Modifier.semantics { contentDescription = "Move batch stop up ${globalIndex + 1}" },
+              ) { Text("↑") }
+              TextButton(
+                onClick = { onMoveStop(globalIndex, 1) },
+                enabled = globalIndex < pendingStops.lastIndex,
+                modifier = Modifier.semantics { contentDescription = "Move batch stop down ${globalIndex + 1}" },
+              ) { Text("↓") }
+            }
+          }
+          val unresolved = current.count { it.latitude == null || it.longitude == null }
+          if (unresolved > 0) {
+            Text(
+              "$unresolved stop(s) have no pin; 34000 is appended so Google Maps can locate them.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           Button(
             onClick = { onOpen(batchIndex) },
             modifier = Modifier
               .fillMaxWidth()
-              .padding(top = 12.dp)
+              .padding(top = 8.dp)
               .semantics { contentDescription = "Open batch ${batchIndex + 1}" },
           ) { Text("Open batch ${batchIndex + 1}") }
           if (batchIndex < batches.lastIndex) {
@@ -104,19 +147,11 @@ fun BatchSheet(
               onClick = onNext,
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
                 .semantics { contentDescription = "Next batch" },
             ) { Text("Next batch") }
-          } else {
-            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Close") }
           }
         } else {
-          Text(
-            "No pending stops.",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(top = 16.dp),
-          )
-          TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Close") }
+          Text("No pending stops.", style = MaterialTheme.typography.bodyLarge)
         }
       }
     }

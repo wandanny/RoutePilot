@@ -140,6 +140,14 @@ class NavigationViewModel(
     }
   }
 
+  fun moveStop(stopId: Long, latitude: Double, longitude: Double) {
+    viewModelScope.launch {
+      repository.updateCoordinates(stopId, latitude, longitude, estimated = false)
+      loadStops()
+      _uiState.value = _uiState.value.copy(message = "Pin moved — address text kept")
+    }
+  }
+
   fun selectStop(stop: Stop) {
     _uiState.value = _uiState.value.copy(selectedStop = stop)
   }

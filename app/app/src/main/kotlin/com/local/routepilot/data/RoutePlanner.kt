@@ -79,7 +79,12 @@ class RoutePlanner(
       }
     }
 
-    val indices = durations?.let { RouteOrderingPolicy.reorderedIndices(it, points.size, locked = false) }
+    val startMinute = java.util.Calendar.getInstance().let { cal ->
+      cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+    }
+    val indices = durations?.let {
+      RouteOrderingPolicy.reorderedIndicesWithWindows(it, geocoded, locked = false, startMinute = startMinute)
+    }
     val orderedStops = indices?.mapNotNull { index -> geocoded.getOrNull(index - 1) } ?: geocoded
     val unresolvedStops = repository.stopsNow(route.id)
       .filter { it.status == StopStatus.PENDING && (it.latitude == null || it.longitude == null) }

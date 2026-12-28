@@ -23,6 +23,18 @@ class RouteLinksTest {
   }
 
   @Test
+  fun appendsTaipingPostcodeToUnresolvedAddresses() {
+    val url = RouteLinks.build("4.8,100.7", listOf(stop(1, "273, Lorong 18")))
+    assertTrue(url.contains("destination=273%2C+Lorong+18%2C+34000"))
+  }
+
+  @Test
+  fun doesNotDuplicateExistingPostcode() {
+    val url = RouteLinks.build("4.8,100.7", listOf(stop(1, "225 Jalan 8, 34000 Taiping")))
+    assertTrue(url.contains("destination=225+Jalan+8%2C+34000+Taiping"))
+  }
+
+  @Test
   fun chunksLongRoutesIntoNineStopGroups() {
     val stops = (1..20L).map { stop(it, "Stop $it") }
     val chunks = RouteLinks.chunks(stops)
