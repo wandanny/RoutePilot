@@ -743,9 +743,9 @@ struct ContentView: View {
       phone: values.phone,
       windowStart: values.windowStart,
       windowEnd: values.windowEnd,
-      orderIndex: stops.count,
       latitude: values.latitude,
       longitude: values.longitude,
+      orderIndex: stops.count,
       trackingId: values.trackingId,
       source: values.source,
       rawText: values.rawText
@@ -2297,8 +2297,8 @@ struct StopDetailSheet: View {
 
           VStack(spacing: 8) {
             Text("Optional proof of delivery photo").font(.system(size: 14, weight: .semibold))
-            if let podImage {
-              Image(uiImage: podImage).resizable().scaledToFit()
+            if let photo = podImage {
+              Image(uiImage: photo).resizable().scaledToFit()
                 .frame(maxHeight: 180).clipShape(RoundedRectangle(cornerRadius: 12))
               Button("Remove photo") {
                 PodStore.delete(stop.podPath)
