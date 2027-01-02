@@ -60,6 +60,10 @@ data class StopEntity(
   val source: String = "manual",
   val rawText: String = "",
   val archivedAt: Long? = null,
+  val zone: String = "",
+  val codAmount: Double = 0.0,
+  val podPath: String = "",
+  val completedAt: Long? = null,
 )
 
 @Entity(tableName = "geocode_cache")
@@ -95,6 +99,9 @@ interface RouteDao {
   @Query("SELECT * FROM stops WHERE status = 'PENDING' ORDER BY orderIndex, id")
   fun allPending(): Flow<List<StopEntity>>
 
+  @Query("SELECT * FROM stops")
+  fun allStops(): Flow<List<StopEntity>>
+
   @Query("SELECT * FROM stops WHERE id = :id")
   suspend fun stop(id: Long): StopEntity?
 
@@ -115,6 +122,21 @@ interface RouteDao {
 
   @Query("UPDATE stops SET latitude = NULL, longitude = NULL, estimatedCoordinates = 0 WHERE id IN (:ids)")
   suspend fun clearCoordinates(ids: List<Long>)
+
+  @Query("SELECT podPath FROM stops WHERE archivedAt IS NOT NULL AND archivedAt <= :cutoff AND podPath != ''")
+  suspend fun expiredPodPaths(cutoff: Long): List<String>
+
+  @Query("UPDATE stops SET zone = :zone WHERE id = :id")
+  suspend fun setZone(id: Long, zone: String)
+
+  @Query("UPDATE stops SET codAmount = :amount WHERE id = :id")
+  suspend fun setCodAmount(id: Long, amount: Double)
+
+  @Query("UPDATE stops SET podPath = :path WHERE id = :id")
+  suspend fun setPodPath(id: Long, path: String)
+
+  @Query("UPDATE stops SET completedAt = :at WHERE id = :id")
+  suspend fun setCompletedAt(id: Long, at: Long?)
 
   @Query("SELECT * FROM geocode_cache WHERE key = :key")
   suspend fun cache(key: String): GeocodeCacheEntity?
@@ -144,7 +166,7 @@ interface RouteDao {
 
   @Query(
     "UPDATE stops SET recipient = '', label = '', phone = '', notes = '', " +
-      "failureNote = '', retryAt = '', windowStart = '', windowEnd = '', rawText = '' " +
+      "failureNote = '', retryAt = '', windowStart = '', windowEnd = '', rawText = '', podPath = '' " +
       "WHERE archivedAt IS NOT NULL AND archivedAt <= :cutoff " +
       "AND routeId IN (SELECT id FROM routes WHERE active = 0)",
   )
@@ -205,9 +227,18 @@ val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
   }
 }
 
+val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+  override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE stops ADD COLUMN zone TEXT NOT NULL DEFAULT ''")
+    db.execSQL("ALTER TABLE stops ADD COLUMN codAmount REAL NOT NULL DEFAULT 0")
+    db.execSQL("ALTER TABLE stops ADD COLUMN podPath TEXT NOT NULL DEFAULT ''")
+    db.execSQL("ALTER TABLE stops ADD COLUMN completedAt INTEGER")
+  }
+}
+
 @Database(
   entities = [RouteEntity::class, StopEntity::class, GeocodeCacheEntity::class],
-  version = 5,
+  version = 6,
   exportSchema = false,
 )
 @TypeConverters(Converters::class)

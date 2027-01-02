@@ -10,7 +10,11 @@ class PurgeWorker(
   params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result = try {
-    RouteRepository(applicationContext).purgeExpiredPII()
+    val repository = RouteRepository(applicationContext)
+    repository.expiredPodPaths(System.currentTimeMillis()).forEach { path ->
+      runCatching { java.io.File(path).delete() }
+    }
+    repository.purgeExpiredPII()
     Result.success()
   } catch (_: Exception) {
     Result.failure()

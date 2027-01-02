@@ -14,6 +14,8 @@ import com.local.routepilot.data.RoutePlanner
 import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.domain.AddResult
 import com.local.routepilot.domain.AddressCleaner
+import com.local.routepilot.domain.EarningsCalculator
+import com.local.routepilot.domain.EarningsSummary
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteEngine
 import com.local.routepilot.domain.RouteInfo
@@ -21,7 +23,9 @@ import com.local.routepilot.domain.RouteLinks
 import com.local.routepilot.domain.Stop
 import com.local.routepilot.domain.StopDraft
 import com.local.routepilot.domain.StopSource
+import com.local.routepilot.domain.PinMatcher
 import com.local.routepilot.domain.StopStatus
+import com.local.routepilot.domain.ZoneAssigner
 import com.local.routepilot.notifications.DeliveryNotifications
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +76,11 @@ data class IncomingState(
   val note: String = "",
 )
 
+data class PinMatch(
+  val stop: Stop,
+  val draft: StopDraft,
+)
+
 class MainScreenViewModel(
   private val repository: RouteRepository,
   private val planner: RoutePlanner,
@@ -88,6 +97,8 @@ class MainScreenViewModel(
   private val _originOverride = MutableStateFlow("")
   private val _incoming = MutableStateFlow<IncomingState?>(null)
   private val _hasPurgedStops = MutableStateFlow(false)
+  private val _commissionRate = MutableStateFlow(settings.commissionRate())
+  private val _pinMatch = MutableStateFlow<PinMatch?>(null)
   private var appContext: Context? = null
   private var lastCompleted: Long? = null
   private var plannerJob: Job? = null
@@ -97,6 +108,18 @@ class MainScreenViewModel(
   val originOverride: StateFlow<String> = _originOverride.asStateFlow()
   val incoming: StateFlow<IncomingState?> = _incoming.asStateFlow()
   val hasPurgedStops: StateFlow<Boolean> = _hasPurgedStops.asStateFlow()
+  val commissionRate: StateFlow<Double> = _commissionRate.asStateFlow()
+  val pinMatch: StateFlow<PinMatch?> = _pinMatch.asStateFlow()
+
+  val earningsSummary: StateFlow<EarningsSummary> = combine(
+    repository.allStops,
+    _commissionRate,
+  ) { stops, rate -> EarningsCalculator.summary(stops, rate, System.currentTimeMillis()) }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = EarningsSummary(0, 0.0, 0.0, 0.0, 0.0),
+    )
 
   val mapBatches: List<List<Stop>>
     get() = uiState.value.stops
@@ -137,7 +160,8 @@ class MainScreenViewModel(
     } else {
       RouteEngine.order(stops, state.origin?.first, state.origin?.second)
     }
-    state.copy(stops = ordered)
+    val zones = ZoneAssigner.assign(ordered)
+    state.copy(stops = ordered.map { it.copy(zone = it.zone.ifBlank { zones[it.id].orEmpty() }) })
   }.stateIn(
     scope = viewModelScope,
     started = SharingStarted.WhileSubscribed(5000),
@@ -312,8 +336,61 @@ class MainScreenViewModel(
       } else {
         null
       }
+      val near = if (duplicate == null && latitude != null && longitude != null) {
+        val routeId = repository.activeRoute.first()?.id
+        val stops = if (routeId == null) emptyList() else repository.stopsNow(routeId)
+        PinMatcher.nearestStop(stops.filter { it.status == StopStatus.PENDING }, latitude, longitude)
+      } else {
+        null
+      }
+      _pinMatch.value = near?.let { PinMatch(it, working) }
       _incoming.value = IncomingState(draft = working, duplicate = duplicate, note = note)
     }
+  }
+
+  fun acceptPinMatch() {
+    val match = _pinMatch.value ?: return
+    val lat = match.draft.latitude ?: return
+    val lon = match.draft.longitude ?: return
+    viewModelScope.launch {
+      repository.updateCoordinates(match.stop.id, lat, lon, estimated = false)
+      _pinMatch.value = null
+      _incoming.value = null
+      message.value = "Pin updated for stop ${match.stop.orderIndex + 1}"
+      refreshPlan()
+    }
+  }
+
+  fun addPinAsNewStop() {
+    _pinMatch.value = null
+  }
+
+  fun dismissPinMatch() {
+    _pinMatch.value = null
+    _incoming.value = null
+  }
+
+  fun saveZone(id: Long, zone: String) {
+    viewModelScope.launch { repository.setZone(id, zone.trim().uppercase()) }
+  }
+
+  fun saveCod(id: Long, amount: Double) {
+    viewModelScope.launch { repository.setCodAmount(id, amount.coerceAtLeast(0.0)) }
+  }
+
+  fun savePod(id: Long, path: String) {
+    viewModelScope.launch { repository.setPodPath(id, path) }
+  }
+
+  fun setCommissionRate(value: Double) {
+    settings.saveCommissionRate(value)
+    _commissionRate.value = settings.commissionRate()
+  }
+
+  suspend fun lookupByTrackingId(awb: String): Stop? {
+    val found = runCatching { repository.findByTrackingId(awb) }.getOrNull() ?: return null
+    val zones = ZoneAssigner.assign(listOf(found))
+    return found.copy(zone = found.zone.ifBlank { zones[found.id].orEmpty() })
   }
 
   fun acceptIncoming(draft: StopDraft, fields: IncomingFields, force: Boolean = false) {
@@ -358,6 +435,7 @@ class MainScreenViewModel(
         }
         is AddResult.Added -> {
           _incoming.value = null
+          _pinMatch.value = null
           message.value = if (route.locked) {
             "Added to the end of the locked route; no re-planning"
           } else {
@@ -371,6 +449,7 @@ class MainScreenViewModel(
 
   fun dismissIncoming() {
     _incoming.value = null
+    _pinMatch.value = null
   }
 
   fun addStop(
@@ -411,6 +490,35 @@ class MainScreenViewModel(
         "Stop added"
       }
       if (!route.locked) refreshPlan()
+    }
+  }
+
+  fun saveStopDetails(stopId: Long, zone: String, codAmount: Double, windowStart: String, windowEnd: String) {
+    viewModelScope.launch {
+      val routeId = repository.activeRoute.first()?.id ?: return@launch
+      val stops = repository.stopsNow(routeId).map { stop ->
+        if (stop.id == stopId) {
+          stop.copy(
+            zone = zone.trim().uppercase(),
+            codAmount = codAmount.coerceAtLeast(0.0),
+            windowStart = windowStart.trim(),
+            windowEnd = windowEnd.trim(),
+          )
+        } else {
+          stop
+        }
+      }
+      repository.updateStops(stops)
+      val updated = stops.firstOrNull { it.id == stopId }
+      if (updated != null) {
+        if (updated.windowStart.isNotBlank()) {
+          scheduleReminder(updated)
+        } else {
+          cancelReminder(stopId)
+        }
+      }
+      message.value = "Stop updated"
+      refreshPlan()
     }
   }
 

@@ -31,7 +31,7 @@ data class BackupPayload(
 class RouteRepository(private val context: Context) {
   private val settings by lazy { AiSettings(context) }
   private val db = Room.databaseBuilder(context, AppDatabase::class.java, "routepilot.db")
-    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
     .build()
   private val dao = db.routeDao()
   private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
@@ -40,6 +40,7 @@ class RouteRepository(private val context: Context) {
   val activeRoute: Flow<RouteInfo?> = dao.activeRoute().map { it?.toDomain() }
   val failures: Flow<List<Stop>> = dao.failures().map { list -> list.map { it.toDomain() } }
   val allPending: Flow<List<Stop>> = dao.allPending().map { list -> list.map { it.toDomain() } }
+  val allStops: Flow<List<Stop>> = dao.allStops().map { list -> list.map { it.toDomain() } }
 
   fun stops(routeId: Long): Flow<List<Stop>> = dao.stops(routeId).map { list -> list.map { it.toDomain() } }
 
@@ -55,6 +56,17 @@ class RouteRepository(private val context: Context) {
   suspend fun clearCoordinates(ids: List<Long>) {
     if (ids.isNotEmpty()) dao.clearCoordinates(ids)
   }
+
+  suspend fun setZone(id: Long, zone: String) = dao.setZone(id, zone)
+
+  suspend fun setCodAmount(id: Long, amount: Double) = dao.setCodAmount(id, amount)
+
+  suspend fun setPodPath(id: Long, path: String) = dao.setPodPath(id, path)
+
+  suspend fun setCompletedAt(id: Long, at: Long?) = dao.setCompletedAt(id, at)
+
+  suspend fun expiredPodPaths(nowMillis: Long): List<String> =
+    dao.expiredPodPaths(nowMillis - RetentionPolicy.WINDOW_MS)
 
   suspend fun updateOrder(stops: List<Stop>) {
     dao.updateStops(stops.map { it.toEntity() })
@@ -103,8 +115,11 @@ class RouteRepository(private val context: Context) {
     return dao.insertRoute(RouteEntity(name = name, date = date, active = true))
   }
 
-  suspend fun purgeExpiredPII(nowMillis: Long = System.currentTimeMillis()): Int =
-    dao.purgeExpiredPII(nowMillis - RetentionPolicy.WINDOW_MS)
+  suspend fun purgeExpiredPII(nowMillis: Long = System.currentTimeMillis()): Int {
+    val cutoff = nowMillis - RetentionPolicy.WINDOW_MS
+    dao.expiredPodPaths(cutoff).forEach { path -> runCatching { java.io.File(path).delete() } }
+    return dao.purgeExpiredPII(cutoff)
+  }
 
   suspend fun hasPurgedStops(): Boolean = dao.purgedCount() > 0
 
@@ -182,6 +197,7 @@ class RouteRepository(private val context: Context) {
           failureReason = if (status == StopStatus.FAILED) reason else null,
           failureNote = if (status == StopStatus.FAILED) note else "",
           retryAt = if (status == StopStatus.FAILED) retryAt else "",
+          completedAt = if (status == StopStatus.DONE) System.currentTimeMillis() else null,
         ),
       ),
     )
@@ -243,6 +259,7 @@ private fun StopEntity.toDomain() = Stop(
   pinned = pinned, status = status, failureReason = failureReason, failureNote = failureNote,
   retryAt = retryAt, trackingId = trackingId, estimatedCoordinates = estimatedCoordinates,
   source = parseSource(source), rawText = rawText, archivedAt = archivedAt,
+  zone = zone, codAmount = codAmount, podPath = podPath, completedAt = completedAt,
 )
 
 private fun Stop.toEntity() = StopEntity(
@@ -252,4 +269,5 @@ private fun Stop.toEntity() = StopEntity(
   pinned = pinned, status = status, failureReason = failureReason, failureNote = failureNote,
   retryAt = retryAt, trackingId = trackingId, estimatedCoordinates = estimatedCoordinates,
   source = source.key, rawText = rawText, archivedAt = archivedAt,
+  zone = zone, codAmount = codAmount, podPath = podPath, completedAt = completedAt,
 )

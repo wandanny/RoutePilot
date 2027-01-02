@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -61,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.local.routepilot.data.AiSettings
 import com.local.routepilot.data.LocalAddressIndex
+import com.local.routepilot.data.PodStore
 import com.local.routepilot.data.TomTomClient
+import com.local.routepilot.domain.EarningsSummary
 import com.local.routepilot.domain.FailureReason
 import com.local.routepilot.domain.RouteInfo
 import com.local.routepilot.domain.ScanReadingOrder
@@ -83,7 +87,10 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
   val batchIndex by viewModel.batchIndex.collectAsState(0)
   val sourceLabel by viewModel.sourceLabel.collectAsState("")
   val incoming by viewModel.incoming.collectAsState(null)
+  val pinMatch by viewModel.pinMatch.collectAsState(null)
   val hasPurgedStops by viewModel.hasPurgedStops.collectAsState(false)
+  val commissionRate by viewModel.commissionRate.collectAsState(0.0)
+  val earnings by viewModel.earningsSummary.collectAsState(EarningsSummary(0, 0.0, 0.0, 0.0, 0.0))
   val snackbar = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
   val reduceMotion = rememberReducedMotion()
@@ -268,6 +275,7 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
       onReset = { showOptions = false; showResetConfirm = true },
       onToggleLock = { viewModel.setRouteLocked(it) },
       onClearGeocodeCache = { viewModel.clearGeocodeCache() },
+      earnings = earnings,
     )
   }
 
@@ -278,7 +286,13 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.background,
       ) {
-        SummaryScreen(stops = state.stops, onClose = { showSummary = false })
+        SummaryScreen(
+          stops = state.stops,
+          earnings = earnings,
+          commissionRate = commissionRate,
+          onSetCommissionRate = { viewModel.setCommissionRate(it) },
+          onClose = { showSummary = false },
+        )
       }
     }
   }
@@ -356,10 +370,23 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
     )
   }
 
+  pinMatch?.let { match ->
+    PinMatchDialog(
+      match = match,
+      onUpdate = { viewModel.acceptPinMatch() },
+      onAddNew = { viewModel.addPinAsNewStop() },
+      onSkip = { viewModel.dismissPinMatch() },
+    )
+  }
+
   detailStop?.let { stop ->
     StopDetailDialog(
       stop = stop,
       isLocked = isLocked,
+      onPodSaved = { path ->
+        viewModel.savePod(stop.id, path)
+        detailStop = detailStop?.copy(podPath = path)
+      },
       onDismiss = { detailStop = null },
       onReorder = { delta ->
         viewModel.move(stop.id, delta)
@@ -369,8 +396,8 @@ fun MainScreen(viewModel: MainScreenViewModel = koinViewModel()) {
         viewModel.pin(stop.id)
         detailStop = null
       },
-      onSaveWindow = { start, end ->
-        viewModel.saveWindow(stop.id, start, end)
+      onSaveDetails = { zone, cod, start, end ->
+        viewModel.saveStopDetails(stop.id, zone, cod, start, end)
         detailStop = null
       },
       onDone = {
@@ -624,7 +651,29 @@ private fun StopCard(
       Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(sequence.toString(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f)) {
-          Text(title, style = MaterialTheme.typography.titleMedium)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (stop.zone.isNotBlank()) {
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer,
+              ) {
+                Text(
+                  "Zone ${stop.zone}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+              }
+            }
+            if (stop.codAmount > 0.0) {
+              Text(
+                "COD RM %.2f".format(stop.codAmount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
           Text(stop.address, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
@@ -792,6 +841,7 @@ private fun OptionsDialog(
   onReset: () -> Unit,
   onToggleLock: (Boolean) -> Unit,
   onClearGeocodeCache: () -> Unit,
+  earnings: EarningsSummary,
 ) {
   var mapsSection by remember { mutableStateOf(false) }
   AlertDialog(
@@ -823,7 +873,14 @@ private fun OptionsDialog(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          OptionsRow("Summary", onSummary)
+          OptionsRow("Summary & earnings", onSummary)
+          Text(
+            "Today: ${earnings.todayDelivered} delivered · RM %.2f commission · RM %.2f COD".format(
+              earnings.todayCommission, earnings.todayCod,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
           OptionsRow("Open in Google Maps", onMaps)
           OptionsRow("Backup", onBackup)
           OptionsRow("Restore", onRestore)
@@ -1010,20 +1067,47 @@ private fun StopDetailDialog(
   onDismiss: () -> Unit,
   onReorder: (Int) -> Unit,
   onPin: () -> Unit,
-  onSaveWindow: (String, String) -> Unit,
+  onSaveDetails: (String, Double, String, String) -> Unit,
   onDone: () -> Unit,
   onFail: () -> Unit,
   onNavigate: () -> Unit,
+  onPodSaved: (String) -> Unit,
 ) {
+  val context = LocalContext.current
   var start by remember { mutableStateOf(stop.windowStart) }
   var end by remember { mutableStateOf(stop.windowEnd) }
+  var zone by remember { mutableStateOf(stop.zone) }
+  var cod by remember { mutableStateOf(if (stop.codAmount > 0.0) stop.codAmount.toString() else "") }
+  var pendingPodUri by remember { mutableStateOf<Uri?>(null) }
+  val cameraPod = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    if (saved) pendingPodUri?.let { uri ->
+      PodStore.save(context, uri, stop.id)?.let(onPodSaved)
+      PodStore.deleteTempCaptures(context, stop.id)
+    }
+  }
+  val galleryPod = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    if (uri != null) PodStore.save(context, uri, stop.id)?.let(onPodSaved)
+  }
+  val podBitmap = remember(stop.podPath) { PodStore.load(stop.podPath) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stop.label.ifBlank { stop.address }) },
     text = {
-      Column {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
         Text(stop.address, style = MaterialTheme.typography.bodyMedium)
         StatusPill(stop.status)
+        OutlinedTextField(
+          value = zone,
+          onValueChange = { zone = it },
+          label = { Text("Zone letter (A–Z)") },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = cod,
+          onValueChange = { cod = it },
+          label = { Text("COD (RM)") },
+          modifier = Modifier.fillMaxWidth(),
+        )
         OutlinedTextField(
           value = start,
           onValueChange = { start = it },
@@ -1036,7 +1120,46 @@ private fun StopDetailDialog(
           label = { Text("Window end (HH:mm)") },
           modifier = Modifier.fillMaxWidth(),
         )
-        TextButton(onClick = { onSaveWindow(start, end) }, modifier = Modifier.semantics { contentDescription = "Save window changes" }) {
+        Text("Optional proof of delivery photo", style = MaterialTheme.typography.labelMedium)
+        if (podBitmap != null) {
+          Image(
+            bitmap = podBitmap.asImageBitmap(),
+            contentDescription = "Proof of delivery photo",
+            modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(12.dp)),
+          )
+          TextButton(
+            onClick = {
+              runCatching { java.io.File(stop.podPath).delete() }
+              onPodSaved("")
+            },
+            modifier = Modifier.semantics { contentDescription = "Remove proof of delivery photo" },
+          ) { Text("Remove photo") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = {
+              val uri = PodStore.captureUri(context, stop.id)
+              pendingPodUri = uri
+              cameraPod.launch(uri)
+            },
+            modifier = Modifier.semantics { contentDescription = "Take proof of delivery photo" },
+          ) { Text("Camera") }
+          OutlinedButton(
+            onClick = { galleryPod.launch("image/*") },
+            modifier = Modifier.semantics { contentDescription = "Choose proof of delivery photo from gallery" },
+          ) { Text("Gallery") }
+        }
+        Text(
+          "Stored locally only. Deleted with the stop after 7 days.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+          onClick = {
+            onSaveDetails(zone, cod.toDoubleOrNull() ?: 0.0, start, end)
+          },
+          modifier = Modifier.semantics { contentDescription = "Save stop changes" },
+        ) {
           Text("Save changes")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1197,6 +1320,43 @@ private fun IncomingDraftDialog(
       }
     }
   }
+}
+
+@Composable
+private fun PinMatchDialog(
+  match: PinMatch,
+  onUpdate: () -> Unit,
+  onAddNew: () -> Unit,
+  onSkip: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onSkip,
+    title = { Text("Update stop ${match.stop.orderIndex + 1} pin?") },
+    text = {
+      Column {
+        Text(
+          "A shared location is close to ${match.stop.label.ifBlank { match.stop.address }}. " +
+            "Replace its pin with the shared coordinates?",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(match.draft.address.ifBlank { "${match.draft.latitude}, ${match.draft.longitude}" },
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = onUpdate,
+        modifier = Modifier.semantics { contentDescription = "Update matched stop pin" },
+      ) { Text("Update pin") }
+    },
+    dismissButton = {
+      Row {
+        TextButton(onClick = onAddNew) { Text("Add as new") }
+        TextButton(onClick = onSkip) { Text("Skip") }
+      }
+    },
+  )
 }
 
 @Composable

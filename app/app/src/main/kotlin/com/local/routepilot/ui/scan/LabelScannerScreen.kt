@@ -1,13 +1,18 @@
 package com.local.routepilot.ui.scan
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -43,12 +48,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,10 +68,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.common.InputImage
 import com.local.routepilot.data.AiSettings
 import com.local.routepilot.domain.ScanReadingOrder
 import com.local.routepilot.domain.ScreenshotStop
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import java.util.concurrent.Executors
+
+private fun vibrate(context: Context) {
+  val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    vibrator.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+  } else {
+    @Suppress("DEPRECATION")
+    vibrator.vibrate(180)
+  }
+}
 
 @Composable
 fun LabelScannerScreen(
@@ -92,6 +114,7 @@ fun LabelScannerScreen(
     if (uris.isNotEmpty()) viewModel.processScreenshots(context, uris)
   }
   val screenshotRows by viewModel.screenshotRows.collectAsState(emptyList())
+  val scope = rememberCoroutineScope()
   val reduceMotion = remember {
     runCatching {
       Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -110,11 +133,17 @@ fun LabelScannerScreen(
 
   Column(Modifier.fillMaxSize().padding(16.dp).navigationBarsPadding()) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      Text("Scan label", style = MaterialTheme.typography.headlineSmall)
-      TextButton(
-        onClick = { viewModel.releasePhoto(); onClose() },
-        modifier = Modifier.semantics { contentDescription = "Close scanner" },
-      ) { Text("Close") }
+      Text(if (state.bagMode) "Bag sort" else "Scan label", style = MaterialTheme.typography.headlineSmall)
+      Row {
+        TextButton(
+          onClick = { viewModel.setBagMode(!state.bagMode) },
+          modifier = Modifier.semantics { contentDescription = "Toggle bag sort mode" },
+        ) { Text(if (state.bagMode) "Label scan" else "Bag sort") }
+        TextButton(
+          onClick = { viewModel.releasePhoto(); onClose() },
+          modifier = Modifier.semantics { contentDescription = "Close scanner" },
+        ) { Text("Close") }
+      }
     }
     if (sourceLabel.isNotBlank()) {
       AssistChip(
@@ -124,32 +153,54 @@ fun LabelScannerScreen(
       )
     }
 
-    when (state.phase) {
-      ScanPhase.CAMERA -> {
-        if (cameraGranted) {
-          Box(Modifier.weight(1f)) {
-            CameraView(
-              sessionCount = state.sessionCount,
-              onCapture = { viewModel.process(it) },
-              onPickFromLibrary = { libraryLauncher.launch("image/*") },
-              onPickScreenshots = { screenshotLauncher.launch("image/*") },
-            )
-          }
-        } else {
-          Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-            Text("Camera permission is needed to read parcel labels.")
-            Button(
-              onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-              modifier = Modifier.semantics { contentDescription = "Grant camera permission" },
-            ) { Text("Grant camera") }
-          }
+    if (state.bagMode) {
+      if (cameraGranted) {
+        Box(Modifier.weight(1f)) {
+          BagSortCameraView(
+            match = state.bagMatch,
+            message = state.bagMessage,
+            onBarcode = { raw ->
+              scope.launch {
+                if (viewModel.lookupBagBarcode(raw) != null) vibrate(context)
+              }
+            },
+            onExit = { viewModel.setBagMode(false) },
+          )
+        }
+      } else {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+          Text("Camera permission is needed to scan parcel barcodes.")
+          Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Grant camera") }
         }
       }
+    } else {
+      when (state.phase) {
+        ScanPhase.CAMERA -> {
+          if (cameraGranted) {
+            Box(Modifier.weight(1f)) {
+              CameraView(
+                sessionCount = state.sessionCount,
+                onCapture = { viewModel.process(it) },
+                onPickFromLibrary = { libraryLauncher.launch("image/*") },
+                onPickScreenshots = { screenshotLauncher.launch("image/*") },
+              )
+            }
+          } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+              Text("Camera permission is needed to read parcel labels.")
+              Button(
+                onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                modifier = Modifier.semantics { contentDescription = "Grant camera permission" },
+              ) { Text("Grant camera") }
+            }
+          }
+        }
 
-      ScanPhase.CONFIRM -> ConfirmScreen(state, viewModel)
-      ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel, onOpenStop, onMarkDone)
-      ScanPhase.ERROR -> ErrorScreen(state, viewModel)
-      ScanPhase.SCREENSHOT_REVIEW -> ScreenshotReviewScreen(screenshotRows, viewModel)
+        ScanPhase.CONFIRM -> ConfirmScreen(state, viewModel)
+        ScanPhase.DUPLICATE -> DuplicateScreen(state, viewModel, onOpenStop, onMarkDone)
+        ScanPhase.ERROR -> ErrorScreen(state, viewModel)
+        ScanPhase.SCREENSHOT_REVIEW -> ScreenshotReviewScreen(screenshotRows, viewModel)
+      }
     }
 
     if (state.busy || state.cloudBusy) {
@@ -422,6 +473,104 @@ private fun CameraView(
 }
 
 @Composable
+private fun BagSortCameraView(
+  match: BagMatch?,
+  message: String,
+  onBarcode: (String) -> Unit,
+  onExit: () -> Unit,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val barcodeClient = remember { BarcodeScanning.getClient() }
+  val executor = remember { Executors.newSingleThreadExecutor() }
+  val currentBarcode by rememberUpdatedState(onBarcode)
+  var lastSeen by remember { mutableStateOf("") }
+  var lastSeenAt by remember { mutableStateOf(0L) }
+  DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+  val controller = remember {
+    LifecycleCameraController(context.applicationContext).apply {
+      setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+      setImageAnalysisAnalyzer(executor, ImageAnalysis.Analyzer { image ->
+        val mediaImage = image.image
+        if (mediaImage == null) {
+          image.close()
+          return@Analyzer
+        }
+        val input = InputImage.fromMediaImage(mediaImage, image.imageInfo.rotationDegrees)
+        barcodeClient.process(input)
+          .addOnSuccessListener { barcodes ->
+            val raw = barcodes.firstNotNullOfOrNull { it.rawValue ?: it.displayValue }
+            if (raw != null) {
+              val now = System.currentTimeMillis()
+              if (raw != lastSeen || now - lastSeenAt > 1500) {
+                lastSeen = raw
+                lastSeenAt = now
+                currentBarcode(raw)
+              }
+            }
+          }
+          .addOnCompleteListener { image.close() }
+      })
+    }
+  }
+  Box(Modifier.fillMaxSize()) {
+    AndroidView(
+      factory = { ctx ->
+        PreviewView(ctx).apply {
+          this.controller = controller
+          controller.bindToLifecycle(lifecycleOwner)
+        }
+      },
+      modifier = Modifier.fillMaxSize(),
+    )
+    Box(
+      Modifier.align(Alignment.Center).fillMaxWidth().padding(32.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      val found = match
+      if (found != null) {
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.primaryContainer,
+          modifier = Modifier.semantics { contentDescription = "Stop ${found.sequence}" },
+        ) {
+          Column(
+            Modifier.padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text("STOP #${found.sequence}", style = MaterialTheme.typography.displayLarge,
+              color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (found.zone.isNotBlank()) {
+              Text("Zone ${found.zone}", style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(found.stop.label.ifBlank { found.stop.address }, style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer)
+          }
+        }
+      } else {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+        ) {
+          Text(
+            message.ifBlank { "Point the camera at a parcel barcode" },
+            modifier = Modifier.padding(20.dp),
+            style = MaterialTheme.typography.titleMedium,
+          )
+        }
+      }
+    }
+    OutlinedButton(
+      onClick = onExit,
+      modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+        .semantics { contentDescription = "Exit bag sort mode" },
+    ) { Text("Done sorting", color = Color.White) }
+  }
+}
+
+@Composable
 private fun ConfirmScreen(state: ScanUiState, viewModel: ScanViewModel) {
   Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     Text("Confirm delivery", style = MaterialTheme.typography.headlineSmall)
@@ -473,25 +622,42 @@ private fun DuplicateScreen(
   onOpenStop: (Long) -> Unit,
   onMarkDone: (Long) -> Unit,
 ) {
+  val context = LocalContext.current
+  LaunchedEffect(state.duplicate?.id) {
+    if (state.duplicate != null) vibrate(context)
+  }
   Dialog(onDismissRequest = { viewModel.backToCamera() }) {
     Surface(
       shape = RoundedCornerShape(20.dp),
       color = MaterialTheme.colorScheme.background,
     ) {
       Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Duplicate tracking ID", style = MaterialTheme.typography.titleLarge)
+        val duplicate = state.duplicate
+        if (duplicate != null) {
+          Text(
+            "STOP #${duplicate.orderIndex + 1}",
+            style = MaterialTheme.typography.displayLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { contentDescription = "Stop ${duplicate.orderIndex + 1}" },
+          )
+          if (duplicate.zone.isNotBlank()) {
+            Text("Zone ${duplicate.zone}", style = MaterialTheme.typography.titleLarge)
+          }
+        } else {
+          Text("Duplicate tracking ID", style = MaterialTheme.typography.titleLarge)
+        }
         Text(
-          "This parcel was already added${state.trackingId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}: " +
-            "${state.duplicate?.label ?: state.duplicate?.address ?: "existing stop"}",
+          "This parcel is already on your route${state.trackingId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}: " +
+            "${duplicate?.label ?: duplicate?.address ?: "existing stop"}",
           style = MaterialTheme.typography.bodyMedium,
         )
         TextButton(onClick = {
-          val id = state.duplicate?.id
+          val id = duplicate?.id
           viewModel.backToCamera()
           if (id != null) onOpenStop(id)
         }) { Text("Open existing") }
         TextButton(onClick = {
-          val id = state.duplicate?.id
+          val id = duplicate?.id
           viewModel.backToCamera()
           if (id != null) onMarkDone(id)
         }) { Text("Mark Done") }

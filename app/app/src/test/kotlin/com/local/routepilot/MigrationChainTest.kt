@@ -3,6 +3,7 @@ package com.local.routepilot
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.local.routepilot.data.MIGRATION_3_4
 import com.local.routepilot.data.MIGRATION_4_5
+import com.local.routepilot.data.MIGRATION_5_6
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,5 +48,19 @@ class MigrationChainTest {
     MIGRATION_4_5.migrate(db)
     assertEquals(3, statements.size)
     assertTrue(statements.all { it.startsWith("ALTER TABLE stops ADD COLUMN") })
+  }
+
+  @Test
+  fun migrationFiveSixAddsZoneCodPodAndCompletionTime() {
+    val (db, statements) = recordingDatabase()
+    assertEquals(5, MIGRATION_5_6.startVersion)
+    assertEquals(6, MIGRATION_5_6.endVersion)
+    MIGRATION_5_6.migrate(db)
+    assertEquals(4, statements.size)
+    assertTrue(statements.all { it.startsWith("ALTER TABLE stops ADD COLUMN") })
+    assertTrue(statements.any { it.contains("zone") })
+    assertTrue(statements.any { it.contains("codAmount") })
+    assertTrue(statements.any { it.contains("podPath") })
+    assertTrue(statements.any { it.contains("completedAt") })
   }
 }

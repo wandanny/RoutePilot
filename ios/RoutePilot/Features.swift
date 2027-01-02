@@ -4,6 +4,7 @@ import MapKit
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 // MARK: - Location
 
@@ -133,6 +134,7 @@ struct ContentView: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var scenePhase
   @AppStorage("routepilot.restrict_area") private var restrictArea = false
+  @AppStorage("routepilot.commission_rate") private var commissionRate = 0.0
   @State private var originOverride = ""
   @Query private var allRoutes: [RouteRecord]
   @Query private var allStops: [StopRecord]
@@ -162,6 +164,8 @@ struct ContentView: View {
   @State private var showShareAdd = false
   @State private var duplicateExisting: StopRecord?
   @State private var duplicateValues: StopFormValues?
+  @State private var pinMatchStop: StopRecord?
+  @State private var pinMatchDraft: IncomingDraft?
 
 #if DEBUG
   init() {
@@ -192,6 +196,13 @@ struct ContentView: View {
     return allStops.filter { $0.route?.id == route.id }
   }
   private var stops: [StopRecord] { routeStops.sorted { $0.orderIndex < $1.orderIndex } }
+  private var zoneMap: [String: String] { ZoneAssigner.assign(stops) }
+  private func zoneFor(_ stop: StopRecord) -> String {
+    stop.zone.isEmpty ? (zoneMap[stop.id] ?? "") : stop.zone
+  }
+  private var earnings: EarningsSummary {
+    EarningsCalculator.summary(allStops, ratePerParcel: commissionRate)
+  }
   private var activeStops: [StopRecord] { allStops.filter { $0.route?.active == true } }
 
   private func isCleared(_ route: RouteRecord) -> Bool {
@@ -312,10 +323,18 @@ struct ContentView: View {
         failedCount: stops.filter { $0.status == .failed }.count,
         restrictArea: $restrictArea,
         isLocked: isLocked,
-        onToggleLock: { newValue in activeRoute?.locked = newValue }
+        onToggleLock: { newValue in activeRoute?.locked = newValue },
+        earnings: earnings
       )
     }
-    .sheet(isPresented: $showSummary) { SummaryView(stops: stops, onClose: { showSummary = false }) }
+    .sheet(isPresented: $showSummary) {
+      SummaryView(
+        stops: stops,
+        earnings: earnings,
+        commissionRate: $commissionRate,
+        onClose: { showSummary = false }
+      )
+    }
     .sheet(isPresented: $showSettings) { AiSettingsView() }
     .sheet(isPresented: $showMapsSettings) { MapsSettingsView() }
     .sheet(isPresented: Binding(get: { detailStop != nil }, set: { if !$0 { detailStop = nil } })) {
@@ -370,7 +389,50 @@ struct ContentView: View {
       }
       Button("Skip", role: .cancel) { clearDuplicate() }
     } message: {
-      Text("A stop with tracking ID \(duplicateExisting?.trackingId ?? "") already exists.")
+      if let existing = duplicateExisting {
+        let zone = zoneFor(existing)
+        Text("STOP #\(existing.orderIndex + 1)\(zone.isEmpty ? "" : " · Zone \(zone)")\n" +
+          "This parcel is already on your route (\(existing.trackingId)): " +
+          (existing.label.isEmpty ? existing.address : existing.label)
+      } else {
+        Text("This parcel is already on your route.")
+      }
+    }
+    .onChange(of: duplicateExisting?.id) { _, new in
+      if new != nil {
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+      }
+    }
+    .alert("Update stop \(pinMatchStop.map { $0.orderIndex + 1 } ?? 0) pin?", isPresented: Binding(
+      get: { pinMatchStop != nil },
+      set: { if !$0 { pinMatchStop = nil; pinMatchDraft = nil } }
+    )) {
+      Button("Update pin") {
+        if let stop = pinMatchStop, let draft = pinMatchDraft {
+          stop.latitude = draft.values.latitude
+          stop.longitude = draft.values.longitude
+          stop.estimatedCoordinates = false
+          try? context.save()
+          Task { await optimize(silent: true) }
+        }
+        pinMatchStop = nil
+        pinMatchDraft = nil
+        showShareAdd = false
+        incomingDraft = nil
+        message = "Pin updated"
+      }
+      Button("Add as new") {
+        pinMatchStop = nil
+        pinMatchDraft = nil
+      }
+      Button("Skip", role: .cancel) {
+        pinMatchStop = nil
+        pinMatchDraft = nil
+        showShareAdd = false
+        incomingDraft = nil
+      }
+    } message: {
+      Text("A shared location is close to \(pinMatchStop?.label.isEmpty == false ? (pinMatchStop?.label ?? "") : (pinMatchStop?.address ?? "")). Replace its pin with the shared coordinates?")
     }
     .sheet(isPresented: $showMapsBatch) {
       MapsBatchSheet(
@@ -549,8 +611,22 @@ struct ContentView: View {
           .monospacedDigit()
           .foregroundStyle(RP.accentText(scheme))
         VStack(alignment: .leading, spacing: 4) {
-          Text(stop.label.isEmpty ? stop.address : stop.label)
-            .font(.system(size: 17, weight: .semibold))
+          HStack(spacing: 6) {
+            Text(stop.label.isEmpty ? stop.address : stop.label)
+              .font(.system(size: 17, weight: .semibold))
+            if !zoneFor(stop).isEmpty {
+              Text("Zone \(zoneFor(stop))")
+                .font(.system(size: 11, weight: .bold))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(RP.accentText(scheme).opacity(0.16))
+                .clipShape(Capsule())
+            }
+            if stop.codAmount > 0 {
+              Text(String(format: "COD RM %.2f", stop.codAmount))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(RP.accentText(scheme))
+            }
+          }
           Text(stop.address).font(.system(size: 14)).foregroundStyle(RP.secondary(scheme))
         }
         Spacer()
@@ -668,6 +744,8 @@ struct ContentView: View {
       windowStart: values.windowStart,
       windowEnd: values.windowEnd,
       orderIndex: stops.count,
+      latitude: values.latitude,
+      longitude: values.longitude,
       trackingId: values.trackingId,
       source: values.source,
       rawText: values.rawText
@@ -730,7 +808,9 @@ struct ContentView: View {
         label: draft.label,
         trackingId: draft.trackingId,
         source: draft.source.isEmpty ? StopSource.share : draft.source,
-        rawText: draft.rawText
+        rawText: draft.rawText,
+        latitude: draft.latitude,
+        longitude: draft.longitude
       )
       let reason = draft.failureReason.isEmpty
         ? ""
@@ -746,6 +826,12 @@ struct ContentView: View {
         if let existing = DuplicateDetection.existing(for: values.trackingId, in: activeStops) {
           duplicateExisting = existing
           duplicateValues = values
+        } else if let lat = values.latitude, let lon = values.longitude {
+          pinMatchStop = PinMatcher.nearestStop(
+            stops.filter { $0.status == .pending },
+            latitude: lat, longitude: lon
+          )
+          pinMatchDraft = incoming
         }
       }
     }
@@ -799,6 +885,7 @@ struct ContentView: View {
 
   private func complete(_ stop: StopRecord) {
     stop.status = .done
+    stop.completedAt = Date()
     NotificationScheduler.cancel(stopID: stop.id)
     Task { await optimize(silent: true) }
   }
@@ -999,6 +1086,10 @@ struct ContentView: View {
       stop.windowStart = ""
       stop.windowEnd = ""
       stop.rawText = ""
+      if !stop.podPath.isEmpty {
+        PodStore.delete(stop.podPath)
+        stop.podPath = ""
+      }
       changed = true
     }
     if changed { try? context.save() }
@@ -1014,7 +1105,8 @@ struct ContentView: View {
         latitude: stop.latitude, longitude: stop.longitude, orderIndex: stop.orderIndex, pinned: stop.pinned,
         status: stop.status, failureReason: stop.failureReason, failureNote: stop.failureNote,
         retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates,
-        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText
+        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText,
+        zone: stop.zone, codAmount: stop.codAmount, podPath: stop.podPath, completedAt: stop.completedAt
       )
     }
     return (try? JSONEncoder().encode(BackupPayload(routes: routes, stops: stops))) ?? Data()
@@ -1034,7 +1126,8 @@ struct ContentView: View {
         latitude: stop.latitude, longitude: stop.longitude, orderIndex: stop.orderIndex, pinned: stop.pinned,
         status: stop.status, failureReason: stop.failureReason, failureNote: stop.failureNote,
         retryAt: stop.retryAt, trackingId: stop.trackingId, estimatedCoordinates: stop.estimatedCoordinates,
-        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText
+        archivedAt: stop.archivedAt, source: stop.source, rawText: stop.rawText,
+        zone: stop.zone, codAmount: stop.codAmount, podPath: stop.podPath, completedAt: stop.completedAt
       ))
     }
     message = "Backup restored"
@@ -1054,6 +1147,8 @@ struct StopFormValues: Sendable {
   var trackingId: String = ""
   var source: String = StopSource.manual
   var rawText: String = ""
+  var latitude: Double? = nil
+  var longitude: Double? = nil
 }
 
 struct IncomingDraft: Sendable {
@@ -1145,11 +1240,18 @@ struct OptionsSheet: View {
   @Binding var restrictArea: Bool
   let isLocked: Bool
   let onToggleLock: (Bool) -> Void
+  let earnings: EarningsSummary
 
   var body: some View {
     NavigationStack {
       List {
-        row("Summary", symbol: "chart.bar") { run(onSummary) }
+        row("Summary & earnings", symbol: "chart.bar") { run(onSummary) }
+        Section {
+          Text(String(
+            format: "Today: %d delivered · RM %.2f commission · RM %.2f COD",
+            earnings.todayDelivered, earnings.todayCommission, earnings.todayCod
+          )).font(.system(size: 13)).foregroundStyle(RP.accentText(scheme))
+        }
         row("Open in Google Maps", symbol: "map") { run(onMaps) }
         row("Backup", symbol: "square.and.arrow.up") { run(onBackup) }
         row("Restore", symbol: "square.and.arrow.down") { run(onRestore) }
@@ -1313,7 +1415,10 @@ struct MapsBatchSheet: View {
 struct SummaryView: View {
   @Environment(\.colorScheme) private var scheme
   let stops: [StopRecord]
+  let earnings: EarningsSummary
+  @Binding var commissionRate: Double
   let onClose: () -> Void
+  @State private var rateText = ""
 
   var body: some View {
     NavigationStack {
@@ -1322,6 +1427,20 @@ struct SummaryView: View {
           summaryRow("Pending", count: stops.filter { $0.status == .pending }.count)
           summaryRow("Done", count: stops.filter { $0.status == .done }.count)
           summaryRow("Failed", count: stops.filter { $0.status == .failed }.count)
+        }
+        Section("Earnings") {
+          summaryRow("Delivered today", value: "\(earnings.todayDelivered)")
+          summaryRow("Commission today", value: String(format: "RM %.2f", earnings.todayCommission))
+          summaryRow("COD today", value: String(format: "RM %.2f", earnings.todayCod))
+          summaryRow("Commission this month", value: String(format: "RM %.2f", earnings.monthCommission))
+          summaryRow("COD this month", value: String(format: "RM %.2f", earnings.monthCod))
+          HStack {
+            TextField("RM per delivered parcel", text: $rateText)
+              .keyboardType(.decimalPad)
+            Button("Save") {
+              commissionRate = max(0, Double(rateText.replacingOccurrences(of: ",", with: ".")) ?? 0)
+            }
+          }
         }
         Section("Stops") {
           ForEach(stops) { stop in
@@ -1343,11 +1462,16 @@ struct SummaryView: View {
       .background(RP.canvas(scheme))
       .navigationTitle("Summary")
       .toolbar { Button("Close") { onClose() } }
+      .onAppear { rateText = commissionRate > 0 ? String(commissionRate) : "" }
     }
   }
 
   private func summaryRow(_ title: String, count: Int) -> some View {
-    HStack { Text(title); Spacer(); Text("\(count)").monospacedDigit() }
+    summaryRow(title, value: "\(count)")
+  }
+
+  private func summaryRow(_ title: String, value: String) -> some View {
+    HStack { Text(title); Spacer(); Text(value).monospacedDigit() }
   }
 }
 
@@ -1397,7 +1521,16 @@ struct ConsentSheet: View {
 struct ScanView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.modelContext) private var context
+  @Query private var allStops: [StopRecord]
+  @Query private var allRoutes: [RouteRecord]
   @State private var image: UIImage?
+  @State private var bagMode = false
+  @State private var bagMatchText = ""
+  @State private var bagZoneText = ""
+  @State private var bagMessage = "Point the camera at a parcel barcode"
+  @State private var lastBarcode = ""
+  @State private var lastBarcodeAt = Date.distantPast
   @State private var showPicker = false
   @State private var source: UIImagePickerController.SourceType = .camera
   @State private var name = ""
@@ -1429,7 +1562,40 @@ struct ScanView: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: RP.Space.lg) {
-          if let image {
+          if bagMode {
+            ZStack(alignment: .center) {
+              BagSortCameraView { raw in
+                handleBagBarcode(raw)
+              }
+              .frame(height: 420)
+              .clipShape(RoundedRectangle(cornerRadius: 20))
+              VStack(spacing: 6) {
+                if !bagMatchText.isEmpty {
+                  Text(bagMatchText)
+                    .font(.system(size: 48, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .padding(20)
+                    .background(RP.accentText(scheme).opacity(0.9))
+                    .foregroundStyle(RP.canvas(scheme))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                  if !bagZoneText.isEmpty {
+                    Text(bagZoneText)
+                      .font(.system(size: 22, weight: .bold))
+                      .padding(.horizontal, 16).padding(.vertical, 6)
+                      .background(RP.canvas(scheme).opacity(0.9))
+                      .clipShape(Capsule())
+                  }
+                } else {
+                  Text(bagMessage)
+                    .font(.system(size: 16, weight: .semibold))
+                    .padding(16)
+                    .background(RP.surfaceMuted(scheme).opacity(0.9))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+              }
+            }
+            SecondaryButton(title: "Done sorting") { bagMode = false }
+          } else if let image {
             Image(uiImage: image).resizable().scaledToFit()
               .frame(maxHeight: 240).clipShape(RoundedRectangle(cornerRadius: 20))
             if !sourceLabel.isEmpty {
@@ -1500,8 +1666,16 @@ struct ScanView: View {
         }
         .padding(RP.Space.lg)
       }
-      .navigationTitle("Scan label")
-      .toolbar { Button("Close") { dismiss() } }
+      .navigationTitle(bagMode ? "Bag sort" : "Scan label")
+      .toolbar {
+        Button(bagMode ? "Label scan" : "Bag sort") {
+          bagMode.toggle()
+          bagMatchText = ""
+          bagZoneText = ""
+          bagMessage = "Point the camera at a parcel barcode"
+        }
+        Button("Close") { dismiss() }
+      }
       .sheet(isPresented: $showPicker, onDismiss: { showPicker = false }) {
         ImagePicker(sourceType: source) { picked in
           image = picked
@@ -1527,6 +1701,34 @@ struct ScanView: View {
           onCancel: { showScreenshotReview = false }
         )
       }
+    }
+  }
+
+  private func handleBagBarcode(_ raw: String) {
+    let awb = raw.range(of: #"(?i)\b(?:SPXMY|MY)[A-Z0-9]{8,}\b"#, options: .regularExpression)
+      .map { String(raw[$0]) } ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !awb.isEmpty else { return }
+    let now = Date()
+    if awb == lastBarcode, now.timeIntervalSince(lastBarcodeAt) < 1.5 { return }
+    lastBarcode = awb
+    lastBarcodeAt = now
+    guard let activeId = allRoutes.first(where: { $0.active })?.id else { return }
+    let routeStops = allStops.filter { $0.route?.id == activeId }
+    let zones = ZoneAssigner.assign(routeStops)
+    let found = DuplicateDetection.existing(for: awb, in: routeStops)
+    if let found {
+      let pending = routeStops.filter { $0.status == .pending }
+      let ordered = pending.sorted { $0.orderIndex < $1.orderIndex }
+      let sequence = ordered.firstIndex(where: { $0.id == found.id }).map { $0 + 1 } ?? (found.orderIndex + 1)
+      bagMatchText = "STOP #\(sequence)"
+      let zone = found.zone.isEmpty ? (zones[found.id] ?? "") : found.zone
+      bagZoneText = zone.isEmpty ? "" : "Zone \(zone)"
+      bagMessage = ""
+      UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+    } else {
+      bagMatchText = ""
+      bagZoneText = ""
+      bagMessage = "Not on this route"
     }
   }
 
@@ -1880,6 +2082,62 @@ struct MapsSettingsView: View {
   }
 }
 
+struct BagSortCameraView: UIViewRepresentable {
+  let onBarcode: (String) -> Void
+
+  func makeCoordinator() -> Coordinator { Coordinator(onBarcode: onBarcode) }
+
+  func makeUIView(context: Context) -> UIView {
+    let view = UIView(frame: .zero)
+    let session = AVCaptureSession()
+    session.sessionPreset = .high
+    guard let device = AVCaptureDevice.default(for: .video),
+          let input = try? AVCaptureDeviceInput(device: device),
+          session.canAddInput(input) else { return view }
+    session.addInput(input)
+    let output = AVCaptureMetadataOutput()
+    guard session.canAddOutput(output) else { return view }
+    session.addOutput(output)
+    output.setMetadataObjectsDelegate(context.coordinator, queue: DispatchQueue.main)
+    output.metadataObjectTypes = [.ean13, .ean8, .code128, .code39, .qr, .pdf417]
+    let preview = AVCaptureVideoPreviewLayer(session: session)
+    preview.videoGravity = .resizeAspectFill
+    preview.frame = .zero
+    view.layer.addSublayer(preview)
+    context.coordinator.session = session
+    context.coordinator.preview = preview
+    DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
+    return view
+  }
+
+  func updateUIView(_ uiView: UIView, context: Context) {
+    context.coordinator.onBarcode = onBarcode
+    if let preview = context.coordinator.preview {
+      preview.frame = uiView.bounds
+    }
+  }
+
+  static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+    coordinator.session?.stopRunning()
+  }
+
+  final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
+    var onBarcode: (String) -> Void
+    var session: AVCaptureSession?
+    var preview: AVCaptureVideoPreviewLayer?
+
+    init(onBarcode: @escaping (String) -> Void) { self.onBarcode = onBarcode }
+
+    func metadataOutput(_ output: AVCaptureMetadataOutput,
+                        didOutput metadataObjects: [AVMetadataObject],
+                        from connection: AVCaptureConnection) {
+      guard let object = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+            let value = object.stringValue else { return }
+      onBarcode(value)
+    }
+  }
+}
+
 struct ImagePicker: UIViewControllerRepresentable {
   let sourceType: UIImagePickerController.SourceType
   let completion: (UIImage) -> Void
@@ -2002,6 +2260,9 @@ struct AddStopView: View {
 struct StopDetailSheet: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.modelContext) private var context
+  @State private var podPickerItem: PhotosPickerItem?
+  @State private var showPodCamera = false
+  @State private var podImage: UIImage?
   let stop: StopRecord
   let onNavigate: () -> Void
   let onReorder: (Int) -> Void
@@ -2021,6 +2282,11 @@ struct StopDetailSheet: View {
           .frame(maxWidth: .infinity, alignment: .leading)
 
           VStack(spacing: 8) {
+            detailField("Zone letter (A–Z)", Binding(get: { stop.zone }, set: { stop.zone = $0.uppercased() }))
+            detailField("COD (RM)", Binding(
+              get: { stop.codAmount > 0 ? String(stop.codAmount) : "" },
+              set: { stop.codAmount = max(0, Double($0.replacingOccurrences(of: ",", with: ".")) ?? 0) }
+            ))
             detailField("Recipient", Binding(get: { stop.recipient }, set: { stop.recipient = $0 }))
             detailField("Phone", Binding(get: { stop.phone }, set: { stop.phone = $0 }))
             detailField("Address", Binding(get: { stop.address }, set: { stop.address = $0 }))
@@ -2030,8 +2296,31 @@ struct StopDetailSheet: View {
           }
 
           VStack(spacing: 8) {
+            Text("Optional proof of delivery photo").font(.system(size: 14, weight: .semibold))
+            if let podImage {
+              Image(uiImage: podImage).resizable().scaledToFit()
+                .frame(maxHeight: 180).clipShape(RoundedRectangle(cornerRadius: 12))
+              Button("Remove photo") {
+                PodStore.delete(stop.podPath)
+                stop.podPath = ""
+                podImage = nil
+              }.font(.system(size: 14)).foregroundStyle(RP.error(scheme))
+            }
+            HStack(spacing: 8) {
+              Button("Camera") { showPodCamera = true }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(RP.accentText(scheme))
+              PhotosPicker(selection: $podPickerItem, matching: .images) {
+                Text("Gallery").font(.system(size: 15, weight: .semibold)).foregroundStyle(RP.accentText(scheme))
+              }
+            }
+            Text("Stored locally only. Deleted with the stop after 7 days.")
+              .font(.system(size: 12)).foregroundStyle(RP.secondary(scheme))
+          }
+
+          VStack(spacing: 8) {
             PrimaryButton(title: "Done", systemImage: "checkmark") {
               stop.status = .done
+              stop.completedAt = Date()
               NotificationScheduler.cancel(stopID: stop.id)
               onClose()
             }
@@ -2070,6 +2359,29 @@ struct StopDetailSheet: View {
       .background(RP.canvas(scheme))
       .navigationTitle("Stop details")
       .toolbar { Button("Close") { onClose() } }
+      .onAppear { podImage = PodStore.load(stop.podPath) }
+      .onChange(of: podPickerItem) { _, item in
+        guard let item else { return }
+        Task {
+          if let data = try? await item.loadTransferable(type: Data.self),
+             let image = UIImage(data: data),
+             let path = PodStore.save(image, stopId: stop.id) {
+            PodStore.delete(stop.podPath)
+            stop.podPath = path
+            podImage = image
+          }
+          podPickerItem = nil
+        }
+      }
+      .sheet(isPresented: $showPodCamera) {
+        ImagePicker(sourceType: .camera) { picked in
+          if let path = PodStore.save(picked, stopId: stop.id) {
+            PodStore.delete(stop.podPath)
+            stop.podPath = path
+            podImage = picked
+          }
+        }
+      }
     }
   }
 

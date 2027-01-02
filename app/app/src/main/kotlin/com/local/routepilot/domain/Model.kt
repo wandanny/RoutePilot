@@ -49,6 +49,10 @@ data class Stop(
   val source: StopSource = StopSource.MANUAL,
   val rawText: String = "",
   val archivedAt: Long? = null,
+  val zone: String = "",
+  val codAmount: Double = 0.0,
+  val podPath: String = "",
+  val completedAt: Long? = null,
 )
 
 @Serializable

@@ -95,6 +95,10 @@ final class StopRecord {
   var archivedAt: Date? = nil
   var source: String = "manual"
   var rawText: String = ""
+  var zone: String = ""
+  var codAmount: Double = 0.0
+  var podPath: String = ""
+  var completedAt: Date? = nil
 
   init(
     id: String = UUID().uuidString,
@@ -119,7 +123,11 @@ final class StopRecord {
     estimatedCoordinates: Bool = false,
     archivedAt: Date? = nil,
     source: String = StopSource.manual,
-    rawText: String = ""
+    rawText: String = "",
+    zone: String = "",
+    codAmount: Double = 0.0,
+    podPath: String = "",
+    completedAt: Date? = nil
   ) {
     self.id = id
     self.route = route
@@ -144,6 +152,10 @@ final class StopRecord {
     self.archivedAt = archivedAt
     self.source = source
     self.rawText = rawText
+    self.zone = zone
+    self.codAmount = codAmount
+    self.podPath = podPath
+    self.completedAt = completedAt
   }
 }
 
@@ -210,12 +222,16 @@ struct StopDTO: Codable {
   var archivedAt: Date?
   var source: String = StopSource.manual
   var rawText: String = ""
+  var zone: String = ""
+  var codAmount: Double = 0.0
+  var podPath: String = ""
+  var completedAt: Date? = nil
 
   enum CodingKeys: String, CodingKey {
     case id, address, label, recipient, phone, notes, priority
     case windowStart, windowEnd, latitude, longitude, orderIndex, pinned
     case status, failureReason, failureNote, retryAt, trackingId, estimatedCoordinates
-    case archivedAt, source, rawText
+    case archivedAt, source, rawText, zone, codAmount, podPath, completedAt
   }
 
   init(
@@ -240,7 +256,11 @@ struct StopDTO: Codable {
     estimatedCoordinates: Bool = false,
     archivedAt: Date? = nil,
     source: String = StopSource.manual,
-    rawText: String = ""
+    rawText: String = "",
+    zone: String = "",
+    codAmount: Double = 0.0,
+    podPath: String = "",
+    completedAt: Date? = nil
   ) {
     self.id = id
     self.address = address
@@ -264,6 +284,10 @@ struct StopDTO: Codable {
     self.archivedAt = archivedAt
     self.source = source
     self.rawText = rawText
+    self.zone = zone
+    self.codAmount = codAmount
+    self.podPath = podPath
+    self.completedAt = completedAt
   }
 
   init(from decoder: Decoder) throws {
@@ -290,5 +314,9 @@ struct StopDTO: Codable {
     archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
     source = try container.decodeIfPresent(String.self, forKey: .source) ?? StopSource.manual
     rawText = try container.decodeIfPresent(String.self, forKey: .rawText) ?? ""
+    zone = try container.decodeIfPresent(String.self, forKey: .zone) ?? ""
+    codAmount = try container.decodeIfPresent(Double.self, forKey: .codAmount) ?? 0.0
+    podPath = try container.decodeIfPresent(String.self, forKey: .podPath) ?? ""
+    completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
   }
 }

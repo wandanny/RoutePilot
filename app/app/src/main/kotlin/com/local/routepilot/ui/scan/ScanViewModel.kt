@@ -19,11 +19,14 @@ import com.local.routepilot.data.LucifClient
 import com.local.routepilot.data.RouteRepository
 import com.local.routepilot.domain.AddressCleaner
 import com.local.routepilot.domain.AddResult
+import com.local.routepilot.domain.RouteEngine
 import com.local.routepilot.domain.ScanReadingOrder
 import com.local.routepilot.domain.ScreenshotListParser
 import com.local.routepilot.domain.ScreenshotStop
 import com.local.routepilot.domain.Stop
 import com.local.routepilot.domain.StopSource
+import com.local.routepilot.domain.StopStatus
+import com.local.routepilot.domain.ZoneAssigner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +37,16 @@ import kotlinx.coroutines.withContext
 
 enum class ScanPhase { CAMERA, CONFIRM, DUPLICATE, ERROR, SCREENSHOT_REVIEW }
 
+data class BagMatch(
+  val stop: Stop,
+  val sequence: Int,
+  val zone: String,
+)
+
 data class ScanUiState(
+  val bagMode: Boolean = false,
+  val bagMatch: BagMatch? = null,
+  val bagMessage: String = "",
   val phase: ScanPhase = ScanPhase.CAMERA,
   val name: String = "",
   val address: String = "",
@@ -122,7 +134,7 @@ class ScanViewModel(
           OcrOutcome(
             parsed = LabelParser.parse(textResult.text),
             trackingId = trackingId,
-            duplicate = repository.findByTrackingId(trackingId),
+            duplicate = enrichDuplicate(trackingId),
             bounds = bounds,
           )
         }
@@ -171,6 +183,49 @@ class ScanViewModel(
   private fun extractAwb(raw: String): String {
     val match = Regex("(?i)\\b(?:SPXMY|MY)[A-Z0-9]{8,}\\b").find(raw)
     return match?.value ?: raw.trim()
+  }
+
+  fun setBagMode(enabled: Boolean) {
+    _uiState.value = _uiState.value.copy(
+      bagMode = enabled,
+      bagMatch = null,
+      bagMessage = "",
+      phase = ScanPhase.CAMERA,
+    )
+  }
+
+  private suspend fun enrichDuplicate(trackingId: String): Stop? {
+    if (trackingId.isBlank()) return null
+    val found = runCatching { repository.findByTrackingId(trackingId) }.getOrNull() ?: return null
+    val routeId = repository.activeRoute.first()?.id
+    val stops = if (routeId == null) listOf(found) else repository.stopsNow(routeId)
+    val zones = ZoneAssigner.assign(stops)
+    return found.copy(zone = found.zone.ifBlank { zones[found.id].orEmpty() })
+  }
+
+  suspend fun lookupBagBarcode(raw: String): BagMatch? {
+    val awb = extractAwb(raw)
+    if (awb.isBlank()) {
+      _uiState.value = _uiState.value.copy(bagMatch = null, bagMessage = "No barcode found")
+      return null
+    }
+    val found = runCatching { repository.findByTrackingId(awb) }.getOrNull()
+    if (found == null) {
+      _uiState.value = _uiState.value.copy(bagMatch = null, bagMessage = "Not on this route")
+      return null
+    }
+    val routeId = repository.activeRoute.first()?.id
+    val stops = if (routeId == null) emptyList() else repository.stopsNow(routeId)
+    val sequence = RouteEngine.order(stops.filter { it.status == StopStatus.PENDING }, null, null)
+      .indexOfFirst { it.id == found.id } + 1
+    val zones = ZoneAssigner.assign(stops)
+    val match = BagMatch(
+      stop = found,
+      sequence = if (sequence > 0) sequence else found.orderIndex + 1,
+      zone = found.zone.ifBlank { zones[found.id].orEmpty() },
+    )
+    _uiState.value = _uiState.value.copy(bagMatch = match, bagMessage = "")
+    return match
   }
 
   private suspend fun readCloud(bitmap: Bitmap): CloudFields? = withContext(Dispatchers.IO) {

@@ -152,12 +152,15 @@ A single-player, offline-first Android app that imports a daily stop list from C
 - **Postcode guard (v9)**: a 20-label real To-do import showed online geocoders placing Taiping addresses ~185 km away in Seberang Perai because the 50 km area toggle is off by default. Both platforms now compute a centroid per 5-digit postcode from the bundled local index and reject any cached or online geocode more than 15 km from that centroid when the address contains a known postcode. Addresses without a known postcode are unaffected.
 - **QR match (v9)**: ML Kit barcode/QR payloads are searched for an AWB pattern (`SPXMY`/`MY` followed by 8+ alphanumerics) so QR URLs resolve to the tracking ID. A global `findByTrackingId` match opens a four-action dialog: Open existing, Mark Done, Add anyway, Skip. Android only.
 - **Screenshot import (v9)**: a separate button in the Scan tab lets the user select multiple screenshots of a courier delivery list. Key and consent are checked once; each image is sent to lucif with a prompt requiring a JSON array of `{name, address, postcode, trackingId}`, parsed by a pure `ScreenshotListParser` on both platforms. Only rows carrying a valid AWB are kept, which removes map-screen junk; rows appear in a bulk review list with edit fields and include/exclude toggles; on Add, addresses pass through `AddressCleaner`, duplicates are caught by exact tracking ID, and source is `lucif`. This is strictly user-initiated — no accessibility service or background screen reading.
+- **Courier workflow additions (v11 / 2.5.0)**: inspired by RouteKing but fully local and offline-first — a `ZoneAssigner` groups pending stops by taman/kampung into editable zone letters (A–Z) shown as a badge on the stop card and in the detail sheet; barcode scan (including a continuous bag-sort camera mode) shows a big **STOP #N** plus zone letter and vibrates/haptics when a scanned AWB matches an active route stop; a customer's shared `geo:` or Maps pin within 400 m of a pending stop offers to update that stop's coordinates instead of creating a duplicate; per-stop manual COD (RM) plus a configurable per-parcel commission rate feed an earnings summary (today's delivered count, commission, COD and month-to-date totals); an optional local proof-of-delivery photo (camera or gallery, compressed JPEG under app files, deleted on the 7-day purge) can be attached on the stop detail sheet. No backend, accounts, subscriptions, bulk WhatsApp automation or spam.
 - **Evidence-backed defaults (v8)**: a 20-label test gave lucif 12/20 exact names, 20/20 postcodes and 0.950 address recall, against iOS Vision 9/20, 14/20, 0.945 and Android ML Kit 10/20, 12/20, 0.931 on detected addresses with six hard failures. AI first is therefore the default on both platforms, with on-device still selectable. An `AddressCleaner` strips AWB codes, Buyer/Seller/Order/Recipient section headers, `penerima`/`pengirim`, `M - M`/`COD`/`NSS`, labelled postcodes and any 5-digit number not matching the recipient postcode (lot/plot/no contexts are preserved). It runs on new stops only; raw text is kept. Batch import uses native multi-select on both platforms, always calls lucif after one consent/key check, confirms each result in order, skips failures and reports the count; no hard size limit.
 
 ## Version History
 
 | Version | Platform | Change |
 |---|---|---|
+| 2.5.0 / 9 | Android | Zone letters & bag-sort barcode mode, big STOP #N + vibrate, shared-pin match, COD & earnings dashboard, optional local POD photo |
+| 2.5.0 / 17 | iOS | Zone letters & bag-sort barcode mode, big STOP #N + haptics, shared-pin match, COD & earnings dashboard, optional local POD photo |
 | 2.4.0 / 8 | Android | Draggable pins, import progress, window-aware solver, adjustable batch handoff, origin override |
 | 2.4.0 / 16 | iOS | Draggable pins, import progress, window-aware solver, adjustable batch handoff, origin override |
 | 2.3.1 / 7 | Android | Postcode-aware geocoding guard, scanner navigation-bar padding |
@@ -180,7 +183,8 @@ A good test asserts externally observable behaviour through a public entry point
 
 ## Out of Scope
 
-- Barcode/QR as an address source, proof-of-delivery (scan-at-door, photo, signature), backend/accounts/multi-driver dispatch.
+- Barcode/QR as an address source (it only resolves an existing AWB to STOP #N / zone), backend/accounts/multi-driver dispatch.
+- Mandatory proof-of-delivery: v2.5.0 adds an **optional** local POD photo per stop (camera or gallery), never a required signature or SPX-side submission.
 - Embedded maps, MapLibre, Google Maps SDK, geocoding, turn-by-turn navigation, traffic and road-network routing.
 - Real `.xlsx` import, cloud extraction with no network or no key (OCR fallback covers it), Wear OS, tablets, Play Store publishing and release signing.
 - Storing label photos on disk, logging API keys or images, and sending data to any service other than the driver-configured lucif.ai endpoint.

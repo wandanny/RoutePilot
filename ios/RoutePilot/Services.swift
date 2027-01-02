@@ -5,6 +5,146 @@ import Vision
 import UserNotifications
 import CoreLocation
 
+// MARK: - Zones, earnings and shared-pin matching
+
+enum ZoneAssigner {
+  private static let areaKeywords = try! NSRegularExpression(
+    pattern: "(?i)\\b(?:taman|kampung|kg\\.?|perumahan|bandar|desa|papan)\\s+([a-z0-9/]+(?:\\s+[a-z0-9/]+)?)"
+  )
+
+  static func areaName(_ address: String) -> String {
+    let range = NSRange(address.startIndex..., in: address)
+    guard let match = areaKeywords.firstMatch(in: address, range: range),
+          match.numberOfRanges > 1,
+          let group = Range(match.range(at: 1), in: address) else { return "" }
+    return String(address[group]).lowercased()
+      .split(separator: " ").prefix(3).joined(separator: " ")
+  }
+
+  static func assign(_ stops: [StopRecord]) -> [String: String] {
+    let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    var known: [String: String] = [:]
+    for stop in stops {
+      if !stop.zone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let key = areaName(stop.address).isEmpty ? stop.zone : areaName(stop.address)
+        if known[key] == nil {
+          known[key] = stop.zone.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        }
+      }
+      let area = areaName(stop.address)
+      if !area.isEmpty && known[area] == nil {
+        known[area] = String(letters[known.count % letters.count])
+      }
+    }
+    var result: [String: String] = [:]
+    for stop in stops {
+      let manual = stop.zone.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+      result[stop.id] = manual.isEmpty ? (known[areaName(stop.address)] ?? "") : manual
+    }
+    return result
+  }
+}
+
+struct EarningsSummary {
+  var todayDelivered: Int = 0
+  var todayCommission: Double = 0.0
+  var todayCod: Double = 0.0
+  var monthCommission: Double = 0.0
+  var monthCod: Double = 0.0
+}
+
+enum EarningsCalculator {
+  static func summary(_ stops: [StopRecord], ratePerParcel: Double, now: Date = Date()) -> EarningsSummary {
+    let calendar = Calendar.current
+    let today = calendar.startOfDay(for: now)
+    let monthStart = calendar.date(from: DateComponents(
+      year: calendar.component(.year, from: now),
+      month: calendar.component(.month, from: now),
+      day: 1,
+    )) ?? today
+    var result = EarningsSummary()
+    for stop in stops where stop.status == .done {
+      guard let at = stop.completedAt else { continue }
+      if at >= today {
+        result.todayDelivered += 1
+        result.todayCommission += ratePerParcel
+        result.todayCod += stop.codAmount
+      }
+      if at >= monthStart {
+        result.monthCommission += ratePerParcel
+        result.monthCod += stop.codAmount
+      }
+    }
+    return result
+  }
+}
+
+enum PinMatcher {
+  static let defaultMaxMeters: Double = 400.0
+
+  static func distanceMeters(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
+    let earthRadius = 6_371_000.0
+    let dLat = (lat2 - lat1) * .pi / 180.0
+    let dLon = (lon2 - lon1) * .pi / 180.0
+    let a = pow(sin(dLat / 2), 2) +
+      cos(lat1 * .pi / 180.0) * cos(lat2 * .pi / 180.0) * pow(sin(dLon / 2), 2)
+    return earthRadius * 2 * atan2(sqrt(a), sqrt(1 - a))
+  }
+
+  static func nearestStop(_ stops: [StopRecord], latitude: Double, longitude: Double,
+                          maxMeters: Double = defaultMaxMeters) -> StopRecord? {
+    let located = stops.filter { $0.latitude != nil && $0.longitude != nil }
+    guard !located.isEmpty else { return nil }
+    let sorted = located.sorted { a, b in
+      distanceMeters(latitude, longitude, a.latitude!, a.longitude!) <
+        distanceMeters(latitude, longitude, b.latitude!, b.longitude!)
+    }
+    guard let best = sorted.first else { return nil }
+    return distanceMeters(latitude, longitude, best.latitude!, best.longitude!) <= maxMeters ? best : nil
+  }
+}
+
+enum PodStore {
+  private static func directory() -> URL {
+    let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
+    let dir = base.appendingPathComponent("pod", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  static func save(_ image: UIImage, stopId: String) -> String? {
+    let maxSide: CGFloat = 1280
+    let longest = max(image.size.width, image.size.height)
+    let scale = min(1, maxSide / (longest > 0 ? longest : 1))
+    let sized: UIImage
+    if scale < 1 {
+      let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+      sized = UIGraphicsImageRenderer(size: target).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: target))
+      }
+    } else {
+      sized = image
+    }
+    guard let data = sized.jpegData(compressionQuality: 0.7) else { return nil }
+    let url = directory().appendingPathComponent("\(stopId).jpg")
+    do {
+      try data.write(to: url, options: .atomic)
+      return url.path
+    } catch { return nil }
+  }
+
+  static func load(_ path: String) -> UIImage? {
+    guard !path.isEmpty else { return nil }
+    return UIImage(contentsOfFile: path)
+  }
+
+  static func delete(_ path: String) {
+    guard !path.isEmpty else { return }
+    try? FileManager.default.removeItem(atPath: path)
+  }
+}
+
 // MARK: - Secure settings
 
 enum CloudConsent {

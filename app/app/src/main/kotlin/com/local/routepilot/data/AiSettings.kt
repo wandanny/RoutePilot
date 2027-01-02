@@ -36,6 +36,12 @@ class AiSettings(context: Context) {
     prefs.edit().putString(KEY_READING_MODE, value.trim()).apply()
   }
 
+  fun commissionRate(): Double = prefs.getFloat(KEY_COMMISSION_RATE, 0f).toDouble()
+
+  fun saveCommissionRate(value: Double) {
+    prefs.edit().putFloat(KEY_COMMISSION_RATE, value.coerceAtLeast(0.0).toFloat()).apply()
+  }
+
   fun tomtomApiKey(): String = prefs.getString(KEY_TOMTOM_API, "").orEmpty()
 
   fun saveTomtomApiKey(value: String) {
@@ -70,6 +76,7 @@ class AiSettings(context: Context) {
     const val KEY_API = "lucif_api_key"
     const val KEY_CONSENT = "cloud_consent"
     const val KEY_READING_MODE = "reading_mode"
+    const val KEY_COMMISSION_RATE = "commission_rate"
     const val KEY_TOMTOM_API = "tomtom_api_key"
     const val KEY_RESTRICT_AREA = "restrict_area"
     const val KEY_INDEX_VERSION = "index_version"

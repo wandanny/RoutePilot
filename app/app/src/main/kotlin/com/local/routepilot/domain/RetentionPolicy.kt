@@ -16,5 +16,6 @@ object RetentionPolicy {
     windowStart = "",
     windowEnd = "",
     rawText = "",
+    podPath = "",
   )
 }
