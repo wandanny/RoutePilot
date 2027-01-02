@@ -12,10 +12,13 @@ final class StopFeaturesTests: XCTestCase {
     completedAt: Date? = nil,
     zone: String = ""
   ) -> StopRecord {
-    StopRecord(
-      id: id, address: address, latitude: lat, longitude: lon, status: status,
-      codAmount: codAmount, completedAt: completedAt, zone: zone
+    let stop = StopRecord(
+      id: id, address: address, latitude: lat, longitude: lon, status: status
     )
+    stop.codAmount = codAmount
+    stop.completedAt = completedAt
+    stop.zone = zone
+    return stop
   }
 
   func testZoneAssignerGroupsByNeighbourhoodAndKeepsManualOverrides() {
