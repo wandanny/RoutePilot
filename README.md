@@ -4,8 +4,8 @@ Offline-first courier route helper for a small delivery operation around Taiping
 
 | Platform | Location | Status |
 |---|---|---|
-| Android | `app/` | Native Kotlin/Compose app, v2.4.0, debug build and tests passing |
-| iPhone | `ios/` | Native SwiftUI app, v2.4.0, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
+| Android | `app/` | Native Kotlin/Compose app, v2.5.0, debug build and tests passing |
+| iPhone | `ios/` | Native SwiftUI app, v2.5.0, unsigned IPA built on GitHub Actions and sideloaded with AltStore |
 
 Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) and `ios/DESIGN.md` (iOS), with a preview at `ios/design-preview.html`.
 
@@ -20,7 +20,7 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 - **Screenshot import**: select one or more screenshots of a courier delivery list; AI extracts rows with a valid AWB into an editable review list where you untick or fix anything before adding all selected stops. User-initiated only — no background screen reading.
 - **QR match**: scanning an SPX QR/barcode matches the AWB against saved stops and offers Open existing / Mark Done / Skip.
 - Saved addresses are cleaned before geocoding: AWB codes, label section headers and postcodes that don't match the recipient block are removed, keeping the original raw text.
-- Keep stops in a local, offline-first store. No account, no backend, no sync, no proof-of-delivery photos or signatures.
+- Keep stops in a local, offline-first store. No account, no backend, no sync, no required proof-of-delivery submission or signatures. An optional local POD photo can be attached per stop and is deleted with the 7-day purge.
 - Order stops with road durations, ending at the farthest efficient stop. "Optimize now" re-plans on demand, and the order is refreshed as stops are completed.
 - Show an in-app map with numbered stops, a route line and recenter, plus a Google Maps handoff that splits long routes into batches of nine stops.
 - Record Done / Failed with reasons, exceptions and an archive; review a summary; reset a route after confirmation.
@@ -29,6 +29,7 @@ Product decisions are in `SPEC.md`. Visual systems are in `DESIGN.md` (Android) 
 
 ## Android
 
+- **v2.5.0 adds RouteKing-inspired courier workflow tools, all local** — zone letters (A–Z) auto-grouped by taman/kampung and editable on the stop card/detail sheet; a **Bag sort** camera mode that scans barcodes continuously and shows a big **STOP #N** plus zone letter with vibration; the same big STOP #N appears on a duplicate AWB scan; a customer's shared Maps/`geo:` pin near a pending stop offers to update that stop's pin; manual COD per stop and a configurable RM/parcel rate feed today + month-to-date earnings in Summary & earnings; and an optional local POD photo (camera or gallery).
 - **v2.4.0 adds adjustable Maps handoff, draggable pins, time-window-aware optimization and import progress** — reorder stops with ↑/↓ inside the batch sheet (works even when locked), set a manual start origin, drag a misplaced pin onto the right door, and see "Reading 3 of 9" during long imports.
 - **v2.3.1 adds postcode-aware geocoding** so imported Taiping addresses cannot be pinned 185 km away in Seberang Perai.
 - **v2.3.0 adds screenshot import**: take a screenshot of the To-do list yourself and RoutePilot extracts the rows via AI into a bulk review sheet, then optimises and hands the route to Google Maps as usual.
@@ -51,7 +52,7 @@ cd app
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
-The v2.4.0 build is published at the [v2.4.0-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.4.0-android/RoutePilot-v2.4.0.apk) as `RoutePilot-v2.4.0.apk`. It is debug-signed, so it can be sideloaded directly.
+The v2.5.0 build is published at the [v2.5.0-android release](https://github.com/wandanny/RoutePilot/releases/download/v2.5.0-android/RoutePilot-v2.5.0.apk) as `RoutePilot-v2.5.0.apk`. It is debug-signed, so it can be sideloaded directly.
 
 Install on a connected device or emulator:
 
@@ -70,7 +71,7 @@ cd app
 
 SwiftUI, SwiftData, MapKit, iOS 17+, no third-party SDK. Built unsigned by `.github/workflows/ios-build.yml` on a macOS runner, then signed on your iPhone with AltStore and a free Apple ID. No paid Apple Developer Program, no Mac required locally.
 
-Key features in v2.4.0:
+Key features in v2.5.0:
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
 - AI-first scanning with automatic Apple Vision fallback, editable confirmation, and a "Read by AI" / "Read on device" badge.
@@ -80,6 +81,7 @@ Key features in v2.4.0:
 - MapKit map with numbered markers, route polyline and a glass stats panel; batched Google Maps handoff with a visible batch tally.
 - Delivery windows in Add/Edit, 30-minute notifications, up/down reorder in the detail sheet, JSON backup/restore, custom app icon, route-line loading animation, full light/dark mode, Dynamic Type and VoiceOver.
 - Optional per-route **Lock route order** switch: while locked, geocoding still runs but the saved stop order stays fixed until you unlock; new stops append, and "Optimize now" asks before overriding. A **Locked** pill sits beside the Route title.
+- **v2.5.0 adds RouteKing-inspired courier workflow tools, all local** — zone letters (A–Z) auto-grouped by taman/kampung and editable on the stop card/detail sheet; a **Bag sort** camera mode that scans barcodes continuously and shows a big **STOP #N** plus zone letter with vibration; the same big STOP #N appears on a duplicate AWB scan; a customer's shared Maps/`geo:` pin near a pending stop offers to update that stop's pin; manual COD per stop and a configurable RM/parcel rate feed today + month-to-date earnings in Summary & earnings; and an optional local POD photo (camera or gallery).
 - **v2.4.0 adds adjustable Maps handoff, draggable pins, time-window-aware optimization and import progress** — reorder stops with ↑/↓ inside the batch sheet (works even when locked), set a manual start origin, drag a misplaced pin onto the right door, and see "Reading 3 of 9" during long imports.
 - **v2.3.1 adds postcode-aware geocoding** using the bundled index's postcode centroids (15 km guard) for both cached and online results.
 - **v2.3.0 adds user-initiated screenshot import**: select one or more delivery-list screenshots; AI extracts rows into an editable review list before adding them to the route.
@@ -88,7 +90,7 @@ Key features in v2.4.0:
 - **v2.1.0 reaches feature parity with Android 2.1.0**: a "Share to RoutePilot" extension accepts Maps links and `geo:` destinations, hands them to the app through `routepilot://draft`, reverse-geocodes coordinates with MapKit and opens the same pre-filled Add sheet. Exact tracking-ID duplicate detection now runs on Add, Scan, CSV import and shared stops, with Open existing / Add anyway / Skip.
 - v1.2.0 added editable Tracking ID, Source and Raw text fields on Add/Scan, a 7-day PII purge for archived stops with a "Cleared" badge, and the same on-device/privacy wording as Android. CSV export remains intentionally out of scope on iOS.
 
-Download the latest published unsigned IPA from the [v2.4.0-ios release](https://github.com/wandanny/RoutePilot/releases/download/v2.4.0-ios/RoutePilot-v2.4.0.ipa). In AltStore, use **Install from URL** with that link, or share the IPA from Files.
+Download the latest published unsigned IPA from the [v2.5.0-ios release](https://github.com/wandanny/RoutePilot/releases/download/v2.5.0-ios/RoutePilot-v2.5.0.ipa). In AltStore, use **Install from URL** with that link, or share the IPA from Files.
 
 Because the signing certificate is free, it expires after **7 days**. Keep AltServer running on the PC and use **Refresh All** in AltStore at least weekly, or the app will stop opening. See `ios/README.md` for full sideload instructions.
 
@@ -114,4 +116,4 @@ Route data is stored locally and is never sold or synced. The shared enriched of
 
 ## Out of scope
 
-No backend, accounts, cloud sync, proof-of-delivery photos/signatures, real `.xlsx` support, Wear OS, tablets, or paid Apple Developer Program features such as TestFlight/App Store distribution.
+No backend, accounts, cloud sync, required proof-of-delivery submission/signatures, real `.xlsx` support, Wear OS, tablets, or paid Apple Developer Program features such as TestFlight/App Store distribution.

@@ -1,4 +1,4 @@
-# RoutePilot for iPhone (SwiftUI) — v2.4.0 (build 16)
+# RoutePilot for iPhone (SwiftUI) — v2.5.0 (build 17)
 
 A native iOS rebuild of the Android courier route helper. It is **not** an APK wrapper. It is signed and sideloaded with a free Apple ID — no paid Apple Developer Program.
 
@@ -22,7 +22,12 @@ No Mac is needed on your side. The Windows development machine cannot compile Sw
 4. In AltStore, **Install from URL** with the GitHub release URL, or share the IPA from Files.
 5. Free certificates expire after **7 days**. Keep AltServer running and use **Refresh All** in AltStore at least once a week.
 
-## Included in v2.4.0 (build 16)
+## Included in v2.5.0 (build 17)
+
+- Zone letters (A–Z) grouped by taman/kampung and editable on stop cards and details; a **Bag sort** camera mode scans barcodes continuously and shows a big **STOP #N** plus zone with haptics (also shown on duplicate AWB scans).
+- Customer-shared Maps/`geo:` pin near a pending stop offers to update that stop's coordinates instead of adding a duplicate.
+- Manual COD (RM) per stop and a configurable RM/parcel commission rate feed today and month-to-date earnings in Summary & earnings.
+- Optional local proof-of-delivery photo (camera or gallery, compressed JPEG under app documents) on the stop detail sheet, deleted on the 7-day purge.
 
 - Four tabs: Route, Scan, Map, Archive. Exceptions are the Failed filter on Route.
 - AI-first label reading via lucif.ai with automatic on-device Apple Vision fallback, editable confirmation and a source badge. Reading order can be changed to on-device first in AI settings; both v2.2.1 defaults are AI first, backed by a 20-label accuracy test.
