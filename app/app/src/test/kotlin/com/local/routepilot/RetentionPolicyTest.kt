@@ -56,6 +56,7 @@ class RetentionPolicyTest {
       source = StopSource.SCAN,
       rawText = "raw label text",
       archivedAt = now,
+      podPath = "/data/user/0/com.local.routepilot/files/pod/7.jpg",
     )
     val scrubbed = RetentionPolicy.scrub(stop)
     assertEquals("12 Jalan Kota", scrubbed.address)
@@ -73,5 +74,6 @@ class RetentionPolicyTest {
     assertEquals("", scrubbed.rawText)
     assertEquals("", scrubbed.windowStart)
     assertEquals("", scrubbed.windowEnd)
+    assertEquals("", scrubbed.podPath)
   }
 }
