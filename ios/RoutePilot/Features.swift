@@ -391,9 +391,9 @@ struct ContentView: View {
     } message: {
       if let existing = duplicateExisting {
         let zone = zoneFor(existing)
-        Text("STOP #\(existing.orderIndex + 1)\(zone.isEmpty ? "" : " · Zone \(zone)")\n" +
-          "This parcel is already on your route (\(existing.trackingId)): " +
-          (existing.label.isEmpty ? existing.address : existing.label)
+        let heading = zone.isEmpty ? "STOP #\(existing.orderIndex + 1)" : "STOP #\(existing.orderIndex + 1) · Zone \(zone)"
+        let summary = existing.label.isEmpty ? existing.address : existing.label
+        Text("\(heading)\nThis parcel is already on your route (\(existing.trackingId)): \(summary)")
       } else {
         Text("This parcel is already on your route.")
       }
